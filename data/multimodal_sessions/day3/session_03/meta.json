@@ -1,0 +1,23 @@
+{
+  "day": "day3",
+  "session": "session_03",
+  "source": "mock_sim_v1",
+  "scenario_mode": "overforce",
+  "t0_monotonic_s": 1060.0,
+  "duration_s": 8.0,
+  "registration_quality_rg": 0.8863,
+  "fog_window_s": [
+    2.32,
+    3.76
+  ],
+  "splash_window_s": [
+    3.76,
+    4.83
+  ],
+  "rates_hz": {
+    "vision": 30,
+    "force": 200,
+    "audio": 48000,
+    "robot_geom": 125
+  }
+}

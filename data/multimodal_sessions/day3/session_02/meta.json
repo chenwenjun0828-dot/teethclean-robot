@@ -1,0 +1,23 @@
+{
+  "day": "day3",
+  "session": "session_02",
+  "source": "mock_sim_v1",
+  "scenario_mode": "near_gingiva",
+  "t0_monotonic_s": 1030.0,
+  "duration_s": 8.0,
+  "registration_quality_rg": 0.9185,
+  "fog_window_s": [
+    2.74,
+    3.77
+  ],
+  "splash_window_s": [
+    3.99,
+    4.86
+  ],
+  "rates_hz": {
+    "vision": 30,
+    "force": 200,
+    "audio": 48000,
+    "robot_geom": 125
+  }
+}
