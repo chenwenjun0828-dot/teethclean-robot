@@ -87,7 +87,7 @@ def classify_gum_by_color(colors: np.ndarray, clusters: int) -> tuple[np.ndarray
     # Convert cluster statistics to a soft score, then normalize to 0..1.
     raw_cluster_score = 2.7 * redness - 0.9 * lightness
     raw_cluster_score = (raw_cluster_score - raw_cluster_score.min()) / (
-        raw_cluster_score.ptp() + 1e-8
+        np.ptp(raw_cluster_score) + 1e-8
     )
     gum_score = raw_cluster_score[labels]
     return gum_score.astype(float), labels, centers
@@ -293,7 +293,7 @@ def extract_gingival_line(
     gum_score, cluster_labels, centers = classify_gum_by_color(colors, clusters)
     neighbors = vertex_neighbors(faces, len(vertices))
     gum_score = smooth_scores(gum_score, neighbors, smooth_iters, smooth_alpha)
-    gum_score = (gum_score - gum_score.min()) / (gum_score.ptp() + 1e-8)
+    gum_score = (gum_score - gum_score.min()) / (np.ptp(gum_score) + 1e-8)
 
     cleanup_report = {'enabled': False}
     if cleanup:
