@@ -25,8 +25,8 @@
 
 输入包括：对应上下颌口扫、D405 数据、同一拍摄姿态的六关节角、手眼结果、相机内部外参，以及与口扫匹配的牙龈源线和分割预测。输出是机器人 Base 下的几何参考，不包含 TCP 偏置、完整工具姿态、时间、逆解或碰撞规划。
 
-**本批正式读取位置**：`assets/perception/sessions/20261113_220209/planning_input_manifest.json`。
-固定标定：`assets/calibration/ur7e_d405/20261113/`。
+**本批正式读取位置**：`assets/perception/sessions/20261130_162655/planning_input_manifest.json`（2026-11-30 重标批次，输出说明见[重标交接说明](2026-11-30-recalibration-handoff.md)）。
+固定标定：`assets/calibration/ur7e_d405/20261130/`（手眼标签 `30`）。`sessions/20261113_220209/` 为被替代的旧批次。
 `outputs/` 存拍摄与计算中间结果；下游读取这批正式数据不需要扫描 `outputs/`。
 
 ## 2. 重新采集和配准怎么操作
@@ -124,7 +124,7 @@ p_B   = T_B_S @ [p_scan_m, 1]
 - `T_D_S`：本次口扫配准，来自 `transforms/T_camera_scan_m.npy`；此处 camera 指深度光学帧。
 - `T_Co_D`：同一台 D405 的 SDK 深度到彩色光学外参。
 - 当前有效链不使用 `T_C_Co`，只有显式选择历史 `declared` 模式才加入 optical → ROS stream 的轴转换。
-- `T_E_Co`：归档 `handeye_25.yaml` 原数值，按用户确认解释为彩色光学帧到末端。原 YAML 不改，原标定现场 TF 尚未独立核实。
+- `T_E_Co`：归档 `handeye_30.yaml` 原数值（相机重新安装后重标），按用户确认解释为彩色光学帧到末端。原 YAML 不改，原标定现场 TF 尚未独立核实。
 - `T_B_E`：拍摄时关节角通过 UR7e 正运动学计算。
 
 所有参与此链的矩阵平移均为米，口扫毫米坐标先除以 1000。最终 CSV 已是 Base 米制坐标，不能再乘一次矩阵。此模型下 ROS `base_link` 与控制器 Base 相差绕 Z 轴 180°，需使用文件名中的 `controller_base`，不能混读。
@@ -134,13 +134,13 @@ p_B   = T_B_S @ [p_scan_m, 1]
 手眼 `T_E_Co`（平移单位米；下列仅展示，计算读归档文件）：
 
 ```text
-[-0.007710396085  -0.999929868810   0.008989285474   0.052784734483]
-[ 0.999968096791  -0.007728828685  -0.002017574656  -0.008900953969]
-[ 0.002086909809   0.008973442387   0.999957560169   0.061150245919]
+[ 0.010852236  -0.999940514   0.001094332   0.074174408]
+[ 0.999903123   0.010842278  -0.008728643  -0.008232775]
+[ 0.008716259   0.001188951   0.999961306   0.023641921]
 [ 0               0               0               1             ]
 ```
 
-本批关节角依次为机座、肩、肘、手腕 1、2、3：`[78.28, -46.01, 65.01, -273.56, 29.12, -19.07]` 度。原始记录在正式 session 的 `robot_joint_observation.json`，计算结果在 `fk_report.json`。记录依赖“拍摄后机器人未移动”的条件，没有硬件同步时间戳。
+本批关节角依次为机座、肩、肘、手腕 1、2、3：`[-72.78, -111.37, -101.82, -30.36, 134.63, -144.64]` 度。原始记录在正式 session 的 `robot_joint_observation.json`，计算结果在 `fk_report.json`。记录依赖“拍摄后机器人未移动”的条件，没有硬件同步时间戳。
 
 正运动学按 UR7e 标称几何，逐节组合固定连杆变换与关节绕轴旋转，得到 `wrist_3_link` 在基座下的位姿。脚本用独立标准 DH 链核对结果。`nominal` 表示尚未应用该台机器人出厂运动学校准，也没有加入当前工具 TCP 偏置；这也是交付文件保留该后缀的原因。
 
@@ -156,9 +156,9 @@ p_B   = T_B_S @ [p_scan_m, 1]
   --mandibular-run <下颌采集配准运行目录> `
   --maxillary-run <上颌采集配准运行目录> `
   --fk-report <新的FK目录/fk_report.json> `
-  --handeye-inventory assets/calibration/ur7e_d405/20261113/handeye_inventory.json `
-  --handeye-label 25 --handeye-frame color_optical `
-  --camera-extrinsics assets/calibration/ur7e_d405/20261113/camera_extrinsics.json `
+  --handeye-inventory assets/calibration/ur7e_d405/20261130/handeye_inventory.json `
+  --handeye-label 30 --handeye-frame color_optical `
+  --camera-extrinsics assets/calibration/ur7e_d405/20261130/camera_extrinsics.json `
   --out <新的转换目录>
 ```
 
@@ -223,7 +223,7 @@ p_B   = T_B_S @ [p_scan_m, 1]
 from pathlib import Path
 import numpy as np
 
-session = Path('assets/perception/sessions/20261113_220209')
+session = Path('assets/perception/sessions/20261130_162655')
 region = session / 'mandibular/regions/outer_left'
 data = np.load(region / 'region_controller_base_nominal.npz')
 points, normals, tangents = data['points_m'], data['normals'], data['tangents']

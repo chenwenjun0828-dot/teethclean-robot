@@ -7,8 +7,10 @@
 本目录保存可提交 Git 的计算源码，不依赖 `outputs/` 中的 Python 脚本。
 无需 ROS 或 MuJoCo；需要项目感知依赖（NumPy、SciPy、Open3D）。
 
-本批正式规划输入读取 `assets/perception/sessions/20261113_220209/`，
-固定标定读取 `assets/calibration/ur7e_d405/20261113/`。
+当前正式规划输入读取 `assets/perception/sessions/20261130_162655/`（2026-11-30 重标批次，输出说明见
+[docs/integration/2026-11-30-recalibration-handoff.md](../../docs/integration/2026-11-30-recalibration-handoff.md)），
+固定标定读取 `assets/calibration/ur7e_d405/20261130/`（手眼标签 `30`）。
+`assets/perception/sessions/20261113_220209/` 是被替代的旧批次。
 `outputs/` 是重新计算时的默认实验输出位置，不是下游读取本批资产的入口。
 
 1. `ur7e_fk.py`：从六个度制关节角计算 UR7e 标称正运动学，区分控制器 Base 与 ROS base_link。
@@ -25,7 +27,7 @@ python -m perception.coordinate_conversion.convert_points `
   --mandibular-run <下颌采集配准目录> `
   --maxillary-run <上颌采集配准目录> `
   --fk-report <fk_report.json> `
-  --handeye-inventory <handeye_inventory.json> --handeye-label 25 --handeye-frame color_optical `
+  --handeye-inventory <handeye_inventory.json> --handeye-label 30 --handeye-frame color_optical `
   --camera-extrinsics <camera_extrinsics.json> --out <新的转换目录>
 
 python -m perception.coordinate_conversion.export_regions --conversion-dir <含regions的转换目录>

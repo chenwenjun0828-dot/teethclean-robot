@@ -113,7 +113,7 @@ def publish(conversion, output, calibration_output):
     write(calibration_output / 'provenance.json', dict(
         status='provided_handeye_and_device_sdk_extrinsics', camera_serial=sdk['device']['serial'],
         robot_effector_frame='wrist_3_link', tracking_base_frame='camera_color_frame',
-        translation_unit='m', selected_handeye_label='25',
+        translation_unit='m', selected_handeye_label=str(result.get('handeye_label', '25')),
         robot_execution_allowed=False, sources=manifest['calibration_sources'],
         frame_declaration_is_archival=True,
         handeye_frame_interpretation=result.get('handeye_frame_interpretation',

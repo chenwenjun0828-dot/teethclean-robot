@@ -106,13 +106,14 @@ python -m perception.real manual --source sample \
 
 ## 结果放在哪里
 
-2026-11-13 实拍上下颌六区交接见
-[感知模块交接说明](../docs/integration/2026-11-13-perception-handoff.md)。
-`assets/perception/sessions/20261113_220209/planning_input_manifest.json`
-是本批正式规划输入清单，包含坐标定义、12 个区域文件和指纹。
-读取示例见 [本批输入资产说明](../assets/perception/sessions/20261113_220209/README.md)；
-固定手眼和相机内部外参归档在 `assets/calibration/ur7e_d405/20261113/`。
-`outputs/` 中对应目录是原始实验记录，正式规划读取不依赖它。
+2026-11-30 重新标定批次（机械臂、牙模、相机安装均变动）是当前正式规划输入，
+输出说明见 [2026-11-30 重标交接说明](../docs/integration/2026-11-30-recalibration-handoff.md)：
+`assets/perception/sessions/20261130_162655/planning_input_manifest.json`
+是正式规划输入清单，包含坐标定义、12 个区域文件和指纹。
+读取示例见 [本批输入资产说明](../assets/perception/sessions/20261130_162655/README.md)；
+固定手眼（标签 `30`）和相机内部外参归档在 `assets/calibration/ur7e_d405/20261130/`。
+2026-11-13 批次（[交接说明](../docs/integration/2026-11-13-perception-handoff.md)、`sessions/20261113_220209/`）
+已被替代，仅供追溯。`outputs/` 中对应目录是原始实验记录，正式规划读取不依赖它。
 点坐标为机器人控制器 Base 下的米制位置，使用标称运动学；工具姿态、TCP、定时和真机执行属于下游规划/控制。
 本批基座组合通过说明中列出的离线脚本完成，不代表 `config/camera_to_base.example.json` 已被替换为实测外参。
 可复用的正运动学、点转换和区域导出代码见 [坐标转换入口](coordinate_conversion/README.md)，
