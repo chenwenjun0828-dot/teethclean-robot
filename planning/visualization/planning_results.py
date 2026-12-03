@@ -69,6 +69,8 @@ def actual_tcp_path(directory):
     directory = Path(directory)
     report = read_json(directory / 'planning_report.json')
     request = read_json(directory / 'request.json')
+    from planning.motion_planning.contract import validate_pose_artifacts
+    validate_pose_artifacts(directory, report, request)
     trajectory_file = directory / 'trajectory.npz'
     if not trajectory_file.is_file():
         return None

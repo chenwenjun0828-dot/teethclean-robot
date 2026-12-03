@@ -9,9 +9,9 @@ import numpy as np
 import open3d as o3d
 from scipy.spatial.transform import Rotation
 
-from perception.frames import scan_to_camera_true_mm
+from perception.infrastructure.camera_geometry import scan_to_camera_true_mm
 from perception.gingival_extraction import extract_gingival_line
-from perception.gingival_line import read_topology
+from perception.infrastructure.polylines import read_topology
 from perception.registration.registration_math import transform_points
 from pipeline.run import run_pipeline
 

@@ -8,8 +8,8 @@ from pathlib import Path
 import mujoco
 
 from .gingival_extraction import extract_gingival_line
-from .gingival_line import RegisteredPaths, load_registered_paths
-from .global_camera import capture_rgbd, save_capture
+from perception.registration.paths import RegisteredPaths, load_registered_paths
+from perception.simulation.camera import capture_rgbd, save_capture
 from .registration import register_capture, resolve_registration_method
 
 

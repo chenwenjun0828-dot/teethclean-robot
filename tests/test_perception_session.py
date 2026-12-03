@@ -9,9 +9,16 @@ from unittest.mock import patch
 
 import numpy as np
 
-from perception.session import (load_session_region, load_session_robot_observation,
-                                load_session_scan_transform, load_session_scan_transform_chain)
-from pipeline.simulation import body_transform
+from perception.sessions import (
+    load_session_region,
+    load_session_robot_observation,
+    load_session_scan_transform,
+    load_session_scan_transform_chain,
+    DEFAULT_SESSION,
+    REGIONS,
+    OPTICAL_CAMERA_FRAME_VERSION,
+)
+from pipeline.simulation import body_transform, create_simulation, DENTAL_MODEL_PATH
 from planning.session import (FRAME_ADAPTER_VERSION, build_session_simulation,
                               rebuild_session_simulation)
 from perception.regions.io import dump, fingerprint
@@ -19,7 +26,9 @@ from planning.__main__ import main
 from planning.visualization.view import load_scene
 
 
-SESSION = Path('assets/perception/sessions/20261113_220209')
+LEGACY_SESSION = Path('assets/perception/sessions/20261113_220209')
+SESSION = DEFAULT_SESSION
+RECALIBRATED_SESSION = Path('assets/perception/sessions/20261130_162655')
 
 
 class PerceptionSessionTests(unittest.TestCase):
@@ -48,9 +57,9 @@ class PerceptionSessionTests(unittest.TestCase):
     def test_cli_without_frame_exports_and_replays_the_explicit_optical_pose(self):
         *_, expected = build_session_simulation(SESSION, camera_frame='color_optical')
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
-            for frame in (None, 'declared'):
+            for frame in (None, 'color_optical'):
                 output = Path(directory) / (frame or 'default')
-                arguments = ['--perception-session', str(SESSION), '--geometry-only', '--out', str(output)]
+                arguments = ['--perception-session', str(SESSION), '--export-geometry-only', '--out', str(output)]
                 if frame is not None:
                     arguments += ['--session-camera-frame', frame]
                 self.assertEqual(main(arguments), 0)
@@ -68,59 +77,8 @@ class PerceptionSessionTests(unittest.TestCase):
                         np.testing.assert_allclose(info['jaw_transforms_world_m'][jaw],
                             expected['jaw_transforms_world_m'][jaw], atol=1e-12, rtol=0)
 
-    def test_optical_chain_matches_independent_point_transform(self):
-        sdk_record = json.loads(Path('assets/calibration/ur7e_d405/20261113/camera_extrinsics.json')
-                                .read_text(encoding='utf-8'))['raw_sdk_extrinsics']
-        sdk_rotation = np.asarray(sdk_record['rotation_column_major']).reshape(3, 3, order='F')
-        for jaw in ('mandibular', 'maxillary'):
-            chain = load_session_scan_transform_chain(SESSION, jaw, camera_frame='color_optical')
-            with np.load(SESSION / jaw / 'shared/region_mesh.npz') as mesh:
-                points = mesh['vertices'][::500]
-            expected = points.copy()
-            for transform in (np.load(SESSION / jaw / 'T_depth_optical_scan_m.npy'),):
-                expected = expected @ transform[:3, :3].T + transform[:3, 3]
-            expected = expected @ sdk_rotation.T + sdk_record['translation_m']
-            for name in ('T_wrist3_color_frame_m.npy', 'T_controller_base_wrist3_nominal_m.npy'):
-                transform = np.load(SESSION / 'transforms' / name)
-                expected = expected @ transform[:3, :3].T + transform[:3, 3]
-            effective = chain['effective_controller_base_from_scan']
-            np.testing.assert_allclose(points @ effective[:3, :3].T + effective[:3, 3],
-                                       expected, atol=2e-8, rtol=0)
-            self.assertFalse(np.allclose(effective, chain['published_controller_base_from_scan']))
 
-    def test_optical_region_rotates_all_base_geometry_and_preserves_local_curve(self):
-        for jaw in ('mandibular',):
-            original = load_session_region(SESSION, jaw, camera_frame='declared')
-            optical = load_session_region(SESSION, jaw, camera_frame='color_optical')
-            self.assertEqual(original.prepared.reference.record, optical.prepared.reference.record)
-            np.testing.assert_array_equal(original.prepared.geometry.mesh_vertices_m,
-                                          optical.prepared.geometry.mesh_vertices_m)
-            delta = optical.controller_base_from_scan @ np.linalg.inv(original.controller_base_from_scan)
-            np.testing.assert_allclose(optical.base_points_m,
-                original.base_points_m @ delta[:3, :3].T + delta[:3, 3], atol=1e-12, rtol=0)
-            for name in ('base_normals', 'base_tangents'):
-                np.testing.assert_allclose(getattr(optical, name),
-                    getattr(original, name) @ delta[:3, :3].T, atol=1e-12, rtol=0)
-            np.testing.assert_array_equal(optical.prepared.world_from_scan,
-                                          optical.controller_base_from_scan)
 
-    def test_optical_scene_places_teeth_below_tcp_and_keeps_capture_joints(self):
-        original = build_session_simulation(SESSION, camera_frame='declared')
-        region, model, data, world_base, transforms, info = build_session_simulation(
-            SESSION, camera_frame='color_optical')
-        np.testing.assert_array_equal(data.qpos, original[2].qpos)
-        tcp_z = data.site_xpos[model.site('ur_scaler_tcp').id, 2]
-        for jaw, expected_height_mm in (('mandibular', -91.064), ('maxillary', -53.778)):
-            with np.load(SESSION / jaw / 'shared/region_mesh.npz') as mesh:
-                vertices = mesh['vertices']
-            world = transforms[jaw]
-            center = world[:3, :3] @ vertices.mean(axis=0) + world[:3, 3]
-            self.assertAlmostEqual((center[2] - tcp_z) * 1000, expected_height_mm, delta=.02)
-            np.testing.assert_allclose(body_transform(model, data, 'dental_' + jaw),
-                                       world, atol=3e-8, rtol=0)
-        np.testing.assert_allclose(region.with_world_base(world_base).world_from_scan,
-                                   transforms['mandibular'], atol=1e-12, rtol=0)
-        self.assertEqual(info['camera_frame_status'], 'optical_frame_hypothesis_live_tf_unverified')
 
     def test_optical_mode_still_rejects_changed_original_sources(self):
         def changed(path):
@@ -128,7 +86,7 @@ class PerceptionSessionTests(unittest.TestCase):
             if Path(path).name == 'camera_extrinsics.json':
                 record['sha256'] = 'changed'
             return record
-        with patch('perception.session.fingerprint', side_effect=changed):
+        with patch('perception.sessions.loader.fingerprint', side_effect=changed):
             with self.assertRaisesRegex(ValueError, 'source fingerprint changed'):
                 load_session_scan_transform_chain(SESSION, 'mandibular', camera_frame='color_optical')
 
@@ -137,12 +95,12 @@ class PerceptionSessionTests(unittest.TestCase):
 
         def changed(path, *args, **kwargs):
             value = original_load(path, *args, **kwargs)
-            if Path(path).name == 'T_color_frame_depth_optical_ros_convention_m.npy':
+            if Path(path).name == 'T_color_optical_depth_optical_m.npy':
                 value = value.copy()
                 value[0, 3] += .01
             return value
 
-        with patch('perception.session.np.load', side_effect=changed):
+        with patch('perception.sessions.loader.np.load', side_effect=changed):
             with self.assertRaisesRegex(ValueError, 'chain differs from published'):
                 load_session_scan_transform_chain(SESSION, 'mandibular', camera_frame='color_optical')
 
@@ -168,14 +126,6 @@ class PerceptionSessionTests(unittest.TestCase):
             with self.subTest(kind=kind), self.assertRaises(ValueError):
                 rebuild_session_simulation(altered)
 
-    def test_legacy_replay_defaults_to_declared(self):
-        *_, info = build_session_simulation(SESSION, camera_frame='declared')
-        for key in ('camera_frame', 'camera_frame_version', 'camera_frame_status', 'source_files',
-                    'jaw_scan_transforms_published_controller_base_m',
-                    'jaw_effective_transform_chain_m', 'jaw_published_transform_chain_m'):
-            info.pop(key)
-        *_, rebuilt = rebuild_session_simulation(info)
-        self.assertEqual(rebuilt['camera_frame'], 'declared')
 
     def test_cli_optical_geometry_export_replays_with_same_region_transform(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
@@ -196,12 +146,12 @@ class PerceptionSessionTests(unittest.TestCase):
         self.assertIn('requires --perception-session', stream.getvalue())
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()) as stream:
             self.assertEqual(main(['--params', 'config/planning_session_optical_preview.json',
-                                   '--session-camera-frame', 'declared', '--dry-run',
+                                   '--session-camera-frame', 'color_optical', '--dry-run',
                                    '--out', str(Path(directory) / 'dry_run')]), 0)
-        self.assertEqual(json.loads(stream.getvalue())['session_camera_frame'], 'declared')
+        self.assertEqual(json.loads(stream.getvalue())['session_camera_frame'], 'color_optical')
 
     def test_region_load_keeps_scan_and_controller_base_contract(self):
-        region = load_session_region(SESSION, 'mandibular', 'outer_front', camera_frame='declared')
+        region = load_session_region(SESSION, 'mandibular', 'outer_front', camera_frame='color_optical')
         self.assertEqual(region.prepared.inputs.jaw, 'mandibular')
         self.assertEqual(region.base_points_m.shape, region.base_normals.shape)
         self.assertEqual(region.base_points_m.shape, region.base_tangents.shape)
@@ -213,7 +163,7 @@ class PerceptionSessionTests(unittest.TestCase):
 
     def test_session_scan_chain_reproduces_published_pose(self):
         for jaw in ('mandibular', 'maxillary'):
-            chain = load_session_scan_transform_chain(SESSION, jaw, camera_frame='declared')
+            chain = load_session_scan_transform_chain(SESSION, jaw, camera_frame='color_optical')
             self.assertTrue(np.allclose(
                 chain['computed_controller_base_from_scan'],
                 chain['published_controller_base_from_scan'], atol=5e-7, rtol=0))
@@ -251,6 +201,187 @@ class PerceptionSessionTests(unittest.TestCase):
         info.pop('frame_adapter_version')
         with self.assertRaisesRegex(ValueError, 'obsolete session base-frame adapter'):
             rebuild_session_simulation(info)
+
+
+    def test_legacy_packages_and_declared_policy_are_rejected(self):
+        for root, frame, message in ((LEGACY_SESSION, 'color_optical', 'legacy packages are retired'),
+                                     (SESSION, 'declared', 'Only color_optical')):
+            with self.subTest(root=root, frame=frame), self.assertRaisesRegex(ValueError, message):
+                load_session_scan_transform_chain(root, 'mandibular', camera_frame=frame)
+            with self.assertRaises(ValueError):
+                load_session_region(root, camera_frame=frame)
+        with patch('sys.stderr', new_callable=io.StringIO):
+            with self.assertRaises(SystemExit) as error:
+                main(['--session-camera-frame', 'declared', '--dry-run'])
+        self.assertEqual(error.exception.code, 2)
+
+    def test_sdk_raw_optical_extrinsics_are_audited(self):
+        original = Path.read_text
+        def changed(path, *args, **kwargs):
+            value = original(path, *args, **kwargs)
+            if path.name == 'camera_extrinsics.json':
+                record = json.loads(value)
+                record['raw_sdk_extrinsics']['translation_m'][0] += .01
+                return json.dumps(record)
+            return value
+        with patch.object(Path, 'read_text', changed):
+            with self.assertRaisesRegex(ValueError, 'differs from raw SDK'):
+                load_session_scan_transform_chain(SESSION, 'mandibular')
+
+    def test_published_matrix_must_match_sdk(self):
+        with patch('perception.sessions.loader._sdk_color_from_depth', return_value=np.eye(4)):
+            with self.assertRaisesRegex(ValueError, 'differs from SDK'):
+                load_session_scan_transform_chain(SESSION, 'mandibular')
+
+
+class RecalibratedSessionTests(unittest.TestCase):
+    def test_all_manifest_sources_and_twelve_published_regions(self):
+        root = RECALIBRATED_SESSION
+        manifest = json.loads((root / 'planning_input_manifest.json').read_text(encoding='utf-8'))
+        self.assertEqual(DEFAULT_SESSION, root)
+        self.assertEqual(manifest['handeye_label'], '30')
+        self.assertFalse(manifest['robot_execution_allowed'])
+        entries = [*manifest['calibration_sources'].values(), *manifest['shared_transforms'].values()]
+        for jaw, total in (('mandibular', 2711), ('maxillary', 1984)):
+            entries.extend(manifest['jaws'][jaw]['shared_artifacts'].values())
+            count = 0
+            for region in REGIONS:
+                with self.subTest(jaw=jaw, region=region):
+                    entries.extend(manifest['jaws'][jaw]['regions'][region]['files'].values())
+                    loaded = load_session_region(root, jaw, region)
+                    folder = root / jaw / 'regions' / region
+                    with np.load(folder / 'region_controller_base_nominal.npz') as arrays:
+                        # Published optical points/directions must never be transformed twice.
+                        np.testing.assert_array_equal(loaded.base_points_m, arrays['points_m'])
+                        np.testing.assert_array_equal(loaded.base_normals, arrays['normals'])
+                        np.testing.assert_array_equal(loaded.base_tangents, arrays['tangents'])
+                    self.assertEqual(loaded.metadata['camera_frame_version'], OPTICAL_CAMERA_FRAME_VERSION)
+                    count += len(loaded.base_points_m)
+            self.assertEqual(count, total)
+        for entry in entries:
+            self.assertEqual(fingerprint(root / entry['path'])['sha256'], entry['sha256'])
+
+    def test_optical_publication_matches_independent_chain(self):
+        root = RECALIBRATED_SESSION
+        names = ('T_controller_base_wrist3_nominal_m', 'T_wrist3_color_optical_m',
+                 'T_color_optical_depth_optical_m')
+        for jaw in ('mandibular', 'maxillary'):
+            factors = [np.load(root / 'transforms' / f'{name}.npy') for name in names]
+            factors.append(np.load(root / jaw / 'T_depth_optical_scan_m.npy'))
+            raw = np.linalg.multi_dot(factors)
+            u, _, vt = np.linalg.svd(raw[:3, :3])
+            expected = raw.copy()
+            expected[:3, :3] = u @ vt
+            for policy in ('color_optical',):
+                chain = load_session_scan_transform_chain(root, jaw, camera_frame=policy)
+                np.testing.assert_allclose(chain['effective_controller_base_from_scan'],
+                                           expected, atol=1e-12, rtol=0)
+                np.testing.assert_array_equal(chain['effective_controller_base_from_scan'],
+                                              chain['published_controller_base_from_scan'])
+                self.assertEqual(chain['published_file'].name,
+                                 'T_controller_base_scan_nominal_rigid_m.npy')
+                self.assertEqual(chain['interpretation_status'],
+                                 'published_optical_chain_live_tf_unverified')
+
+    def test_capture_degrees_match_fk_and_conflicting_radians_are_rejected(self):
+        root = RECALIBRATED_SESSION
+        actual = load_session_robot_observation(root)
+        expected = np.deg2rad([-72.78, -111.37, -101.82, -30.36, 134.63, -144.64])
+        np.testing.assert_allclose(actual.joint_positions_rad, expected, atol=1e-12, rtol=0)
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            record = json.loads((root / 'robot_joint_observation.json').read_text(encoding='utf-8'))
+            (folder / 'fk_report.json').write_bytes((root / 'fk_report.json').read_bytes())
+            record['joint_positions_rad'] = (expected + .01).tolist()
+            dump(folder / 'robot_joint_observation.json', record)
+            with self.assertRaisesRegex(ValueError, 'degree and radian'):
+                load_session_robot_observation(folder)
+            record.pop('joint_positions_rad')
+            record['joint_positions_deg'][0] += 1.
+            dump(folder / 'robot_joint_observation.json', record)
+            with self.assertRaisesRegex(ValueError, 'fk_report'):
+                load_session_robot_observation(folder)
+
+    def test_default_mjcf_and_session_match_both_independent_jaw_poses(self):
+        import mujoco
+        region, _, _, anchor, poses, info = build_session_simulation(RECALIBRATED_SESSION)
+        static_model = mujoco.MjModel.from_xml_path(str(DENTAL_MODEL_PATH))
+        static_data = mujoco.MjData(static_model)
+        mujoco.mj_forward(static_model, static_data)
+        model, data = create_simulation()
+        for jaw in ('mandibular', 'maxillary'):
+            published = np.load(RECALIBRATED_SESSION / jaw /
+                                'T_controller_base_scan_nominal_rigid_m.npy')
+            expected = anchor @ published
+            np.testing.assert_allclose(poses[jaw], expected, atol=1e-12, rtol=0)
+            for current_model, current_data in ((static_model, static_data), (model, data)):
+                np.testing.assert_allclose(body_transform(current_model, current_data, 'dental_' + jaw),
+                                           expected, atol=1e-8, rtol=0)
+        np.testing.assert_allclose(region.with_world_base(anchor).world_from_scan,
+                                   poses['mandibular'], atol=1e-12, rtol=0)
+        self.assertFalse(np.allclose(poses['mandibular'], poses['maxillary']))
+        self.assertFalse(info['robot_execution_allowed'])
+
+    def test_optical_publication_replay_checks_versions_anchor_and_sources(self):
+        *_, info = build_session_simulation(RECALIBRATED_SESSION)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            dump(path, info)
+            saved = json.loads(path.read_text(encoding='utf-8'))
+        rebuilt = rebuild_session_simulation(saved)
+        self.assertEqual(rebuilt[-1]['camera_frame_version'], OPTICAL_CAMERA_FRAME_VERSION)
+        for kind in ('version', 'missing_version', 'anchor', 'source', 'jaw_pose'):
+            altered = deepcopy(saved)
+            if kind == 'version':
+                altered['camera_frame_version'] = 'session_camera_frame_interpretation_v1'
+            elif kind == 'missing_version':
+                altered.pop('camera_frame_version')
+                altered['camera_frame'] = 'declared'
+            elif kind == 'anchor':
+                altered['T_world_controller_base_m'][0][3] += .01
+            elif kind == 'source':
+                altered['source_files']['camera_extrinsics.json']['sha256'] = 'changed'
+            else:
+                altered['jaw_transforms_world_m']['maxillary'][1][3] += .01
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                rebuild_session_simulation(altered)
+
+    def test_incomplete_or_mixed_camera_layout_is_rejected(self):
+        original = Path.is_file
+        for kind in ('missing', 'mixed'):
+            def changed(path):
+                if kind == 'missing' and path.name == 'T_wrist3_color_optical_m.npy':
+                    return False
+                if kind == 'mixed' and path.name == 'T_wrist3_color_frame_m.npy':
+                    return True
+                return original(path)
+            with self.subTest(kind=kind), patch.object(Path, 'is_file', changed):
+                with self.assertRaisesRegex(ValueError, 'incomplete or mix'):
+                    load_session_scan_transform_chain(RECALIBRATED_SESSION, 'mandibular')
+
+    def test_published_optical_sources_and_numeric_chain_are_checked(self):
+        original_load = np.load
+
+        def changed_load(path, *args, **kwargs):
+            result = original_load(path, *args, **kwargs)
+            if Path(path).name == 'T_color_optical_depth_optical_m.npy':
+                result = result.copy()
+                result[0, 3] += .01
+            return result
+
+        with patch('perception.sessions.loader.np.load', side_effect=changed_load):
+            with self.assertRaisesRegex(ValueError, 'chain differs from published'):
+                load_session_scan_transform_chain(RECALIBRATED_SESSION, 'mandibular')
+
+        def changed_fingerprint(path):
+            result = fingerprint(path)
+            if Path(path).name == 'handeye_30.yaml':
+                result['sha256'] = 'changed'
+            return result
+
+        with patch('perception.sessions.loader.fingerprint', side_effect=changed_fingerprint):
+            with self.assertRaisesRegex(ValueError, 'source fingerprint changed'):
+                load_session_scan_transform_chain(RECALIBRATED_SESSION, 'maxillary')
 
 
 if __name__ == '__main__':

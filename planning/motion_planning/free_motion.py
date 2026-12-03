@@ -1,4 +1,4 @@
-"""Stopped-endpoint C2 free motion with independent Cartesian line references."""
+"""Stopped C2 free motion with independent Cartesian or joint references."""
 import json
 from pathlib import Path
 
@@ -12,10 +12,16 @@ from planning.infrastructure.robot import rotation_error
 from planning.infrastructure.trajectory import Trajectory
 from planning.infrastructure.transfer import straight_tcp_motion
 from planning.pose_search.continuous import SweepFailure
+from planning.infrastructure.posture import ArmPosture
 
 
 TRANSFER_POLICY = 'straight_tcp_home_return_v1'
+JOINT_RETURN_POLICY = 'straight_tcp_entry_joint_home_return_v1'
 MAX_REFINEMENTS = 4
+
+
+def transfer_policy(cfg):
+    return JOINT_RETURN_POLICY if cfg.return_mode == 'joint_home' else TRANSFER_POLICY
 
 
 def _clock(t):
@@ -80,6 +86,18 @@ def prepare_transfer(robot, checker, cfg, start, end):
         audit = audit_transfers(plan, robot, cfg, {'version': TRANSFER_POLICY, 'segments': [segment]},
                                 require_return=False, raise_on_failure=False)
         if audit['passed']:
+            try:
+                ArmPosture(robot, cfg).audit(plan)
+            except RuntimeError as error:
+                last = {'reason': 'straight_transfer_posture_failed', 'detail': str(error)}
+                continue
+            if cfg.self_collision_only:
+                failure = next((check for i in range(len(plan.phases))
+                    for t in plan.interval_times(i, cfg.sweep_step_rad)
+                    if not (check := checker.check(plan.sample(t)['q'], cfg.clearance_mm*.001)).valid), None)
+                if failure is not None:
+                    last = {'reason': 'straight_transfer_interpolant_collision', 'pair': failure.pair}
+                    continue
             return {'joints': joints, 'dt': dt, 'coefficients': coefficients,
                     'reference': dict(reference, refinement_level=refinement), 'audit': audit}
         last = audit
@@ -87,23 +105,102 @@ def prepare_transfer(robot, checker, cfg, start, end):
                        end_joints_rad=end.tolist(), diagnostic=last)
 
 
+def prepare_joint_return(robot, checker, cfg, start, end):
+    """Return by q=q0+quintic_progress(u)*(qh-q0), in radians, without IK wrapping."""
+    joints = np.asarray([start, end], float)
+    if (joints.shape != (2, len(robot.joint_names)) or not np.isfinite(joints).all()
+            or np.any(joints < robot.lower) or np.any(joints > robot.upper)):
+        raise SweepFailure('joint_return_limits')
+    dt, coefficients = _fit(joints)
+    dt = retime_free(dt, coefficients, joints, robot, cfg)
+    plan = Trajectory(np.r_[0., np.cumsum(dt)], joints, ['retreat'], [0],
+                      robot.joint_names, coefficients)
+    reference = dict(_reference(robot, *joints), reference_kind='joint_quintic',
+                     orientation='joint_fk')
+    segment = dict(reference, phase='retreat', start_waypoint=0, end_waypoint=1)
+    audit = audit_transfers(plan, robot, cfg,
+        {'version': JOINT_RETURN_POLICY, 'segments': [segment]}, require_return=False)
+    try:
+        ArmPosture(robot, cfg).audit(plan)
+    except RuntimeError as error:
+        raise SweepFailure('joint_return_posture_failed', detail=str(error)) from error
+    if not cfg.geometry_only:
+        previous = None
+        for t in plan.interval_times(0, cfg.sweep_step_rad):
+            q = plan.sample(t)['q']
+            result = checker.check(q, cfg.clearance_mm*.001)
+            if not result.valid:
+                raise SweepFailure('joint_return_collision', pair=result.pair, local_time_s=float(t))
+            if previous is not None:
+                result = checker.edge(previous, q, cfg.clearance_mm*.001, cfg.sweep_step_rad)
+                if not result.valid:
+                    raise SweepFailure('joint_return_collision', pair=result.pair, local_time_s=float(t))
+            previous = q
+    return {'joints': joints, 'dt': dt, 'coefficients': coefficients,
+            'reference': reference, 'audit': audit}
+
+
 def validate_transfer_record(record):
-    if record.get('version') != TRANSFER_POLICY or not isinstance(record.get('segments'), list):
-        raise ValueError('Unsupported straight transfer reference')
+    if record.get('version') not in (TRANSFER_POLICY, JOINT_RETURN_POLICY) or not isinstance(record.get('segments'), list):
+        raise ValueError('Unsupported transfer reference')
     for segment in record['segments']:
         for name in ('start_pose_world_m', 'end_pose_world_m'):
             validate_transform(np.asarray(segment[name], float))
-        if segment.get('orientation') != 'shortest_slerp' or segment.get('clock') != 'quintic_progress':
-            raise ValueError('Unsupported straight transfer interpolation')
+        kind = segment.get('reference_kind', 'tcp_line')
+        joint_return = kind == 'joint_quintic'
+        if (kind not in ('tcp_line', 'joint_quintic')
+                or (joint_return and (record['version'] != JOINT_RETURN_POLICY or segment.get('phase') != 'retreat'))
+                or segment.get('orientation') != ('joint_fk' if joint_return else 'shortest_slerp')
+                or segment.get('clock') != 'quintic_progress'):
+            raise ValueError('Unsupported transfer interpolation')
+        joints = np.asarray([segment['start_joints_rad'], segment['end_joints_rad']], float)
+        if joints.ndim != 2 or not np.isfinite(joints).all():
+            raise ValueError('Invalid transfer joint reference')
+
+
+def _audit_joint_return(plan, robot, cfg, segment):
+    """Compare timed samples to an independent joint reference, including export replay."""
+    start, end = segment['start_waypoint'], segment['end_waypoint']
+    q0, qh = (np.asarray(segment[key], float) for key in ('start_joints_rad', 'end_joints_rad'))
+    error, samples, in_limits, monotonic = 0., 0, True, True
+    previous = q0
+    direction = np.sign(qh-q0)
+    for interval in range(start, end):
+        low, high = plan.position_bounds(interval)
+        in_limits &= bool(np.all(low >= robot.lower-1e-10) and np.all(high <= robot.upper+1e-10))
+        for t in plan.interval_times(interval, cfg.sweep_step_rad):
+            u = float(np.clip((t-plan.times[start])/(plan.times[end]-plan.times[start]), 0., 1.))
+            q = plan.sample(t)['q']
+            error = max(error, float(np.max(abs(q-(q0+_clock(u)*(qh-q0))))))
+            monotonic &= bool(np.all((q-previous)*direction >= -1e-8)
+                              and np.all(q >= np.minimum(q0, qh)-1e-8)
+                              and np.all(q <= np.maximum(q0, qh)+1e-8))
+            in_limits &= bool(np.all(q >= robot.lower-1e-10) and np.all(q <= robot.upper+1e-10))
+            previous, samples = q, samples+1
+    stopped = all(np.allclose(plan.sample(plan.times[i])[key], 0., atol=1e-8, rtol=0)
+                  for i in (start, end) for key in ('dq', 'ddq'))
+    limits = plan.limits()
+    rates = (limits['max_joint_speed_rad_s'] <= cfg.joint_speed_rad_s+1e-8
+             and limits['max_joint_accel_rad_s2'] <= cfg.joint_accel_rad_s2+1e-8
+             and limits['tcp_angular_speed_bound_deg_s'] <= cfg.orientation_speed_deg_s+1e-8)
+    return {'phase': segment['phase'], 'reference_kind': 'joint_quintic',
+            'max_joint_reference_error_rad': error, 'joint_limits_verified': in_limits,
+            'monotonic_joint_segment': monotonic, 'stopped_endpoints': stopped,
+            'rate_limits_verified': bool(rates), 'samples': samples,
+            'passed': bool(error <= 1e-8 and in_limits and monotonic and stopped and rates)}
 
 
 def audit_transfers(plan, robot, cfg, record, *, require_return=True, raise_on_failure=True):
-    """Audit timed FK against finite line segments and their timed Slerp orientation."""
+    """Audit timed entry/return against their declared Cartesian or joint references."""
     validate_transfer_record(record)
     if require_return:
         if len(record['segments']) != 2:
             raise ValueError('Straight transfer requires entry and return')
         first, last = record['segments']
+        if (first.get('reference_kind', 'tcp_line') != 'tcp_line'
+                or last.get('reference_kind', 'tcp_line') !=
+                ('joint_quintic' if record['version'] == JOINT_RETURN_POLICY else 'tcp_line')):
+            raise ValueError('Transfer reference kind differs from policy')
         trace = plan.constant_trace
         if (trace is None or first['phase'] != 'transfer' or last['phase'] != 'retreat'
                 or (first['start_waypoint'], first['end_waypoint']) != (0, trace.start)
@@ -124,6 +221,11 @@ def audit_transfers(plan, robot, cfg, record, *, require_return=True, raise_on_f
             actual = robot.fk(plan.joints[i])
             if not np.allclose(actual, pose, atol=1e-8, rtol=0):
                 raise ValueError('Straight transfer pose endpoint changed')
+        if segment.get('reference_kind') == 'joint_quintic':
+            row = _audit_joint_return(plan, robot, cfg, segment)
+            passed &= row['passed']
+            rows.append(row)
+            continue
         rotation = Slerp([0., 1.], Rotation.from_matrix([p[:3, :3] for p in poses]))
         direction = poses[1][:3, 3]-poses[0][:3, 3]
         length2 = float(direction@direction)
@@ -145,11 +247,11 @@ def audit_transfers(plan, robot, cfg, record, *, require_return=True, raise_on_f
                 samples += 1
         ok = (error <= cfg.interpolation_position_mm and angle <= cfg.interpolation_angle_deg and progress_ok)
         passed &= ok
-        rows.append({'phase': segment['phase'], 'max_position_error_mm': error,
+        rows.append({'phase': segment['phase'], 'reference_kind': 'tcp_line', 'max_position_error_mm': error,
                      'max_orientation_error_deg': angle, 'monotonic_finite_segment': bool(progress_ok),
                      'samples': samples, 'passed': bool(ok)})
-    result = {'version': TRANSFER_POLICY, 'passed': bool(passed), 'actual_time_interpolant': True,
-              'verification_scope': 'sampled timed FK; not an exact continuous-line certificate', 'segments': rows}
+    result = {'version': record['version'], 'passed': bool(passed), 'actual_time_interpolant': True,
+              'verification_scope': 'sampled timed Cartesian/joint references; not a collision certificate', 'segments': rows}
     if not passed and raise_on_failure:
         raise RuntimeError('Straight transfer geometry audit failed: '+str(rows))
     return result
@@ -160,7 +262,8 @@ def load_transfer_record(directory, report, request):
     if max(report.get('schema_version', 0), request.get('schema_version', 0)) < 8:
         if not any('transfer_policy' in row for row in (report, request)):
             return None
-    if any(row.get('transfer_policy') != TRANSFER_POLICY for row in (report, request)):
+    policy = report.get('transfer_policy')
+    if policy not in (TRANSFER_POLICY, JOINT_RETURN_POLICY) or request.get('transfer_policy') != policy:
         raise ValueError('Straight transfer policy changed; replan')
     path = Path(directory)/'transfer_reference.json'
     digest = fingerprint(path)['sha256']
@@ -168,4 +271,10 @@ def load_transfer_record(directory, report, request):
         raise ValueError('Straight transfer reference changed; replan')
     record = json.loads(path.read_text(encoding='utf-8'))
     validate_transfer_record(record)
+    if record['version'] != policy:
+        raise ValueError('Transfer reference policy changed; replan')
+    for row in (report, request):
+        saved_mode = row.get('config', {}).get('return_mode', 'straight_tcp')
+        if saved_mode != ('joint_home' if policy == JOINT_RETURN_POLICY else 'straight_tcp'):
+            raise ValueError('Transfer return mode differs from policy; replan')
     return record

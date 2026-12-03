@@ -12,8 +12,11 @@ import mujoco
 import numpy as np
 from PIL import Image
 
-from perception.regional_paths import (
-    DEFAULT_DATASET, REGION_ORDER, load_regional_paths, scan_points_to_world_m,
+from perception.regions.sources import (
+    DEFAULT_DATASET,
+    REGION_ORDER,
+    load_regional_paths,
+    scan_points_to_world_m,
     evaluate_regional_alignment,
 )
 from .simulation import PROJECT_ROOT, create_simulation, add_trajectory_line
@@ -106,7 +109,7 @@ def preview_paths(dataset_dir=DEFAULT_DATASET, output_dir=None, region=None,
     report_path = output_dir / 'preview_report.json'
     report_path.write_text(json.dumps(stage_report, indent=2), encoding='utf-8')
     if placement == 'automatic':
-        from perception.regional_registration import register_regional_paths
+        from perception.registration.regional import register_regional_paths
         try:
             registration = register_regional_paths(model, data, dataset, output_dir)
         except Exception as error:
@@ -125,7 +128,7 @@ def preview_paths(dataset_dir=DEFAULT_DATASET, output_dir=None, region=None,
                   for chain in dataset.chains] if registration is not None else []
     evaluation = None
     if registration is not None:
-        from perception.global_camera import load_config
+        from perception.registration.config import load_config
         config = load_config()
         evaluation = evaluate_regional_alignment(dataset, world_from_scan, reference_pose)
         evaluation['thresholds_mm'] = {

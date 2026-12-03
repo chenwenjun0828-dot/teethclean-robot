@@ -11,8 +11,15 @@ class SweepPath:
         self.ends = np.asarray([p['end'] for p in self.parts])
         if any(p['kind'] != 'source' for p in self.parts):
             raise ValueError('Only source-preserving regional curves are supported; rerun perception')
-        self.curves = [BSpline(p['knots'], p['coefficients_m'], 3, extrapolate=False)
-                       for p in self.parts]
+        curves = {}
+        self.curves = []
+        for part in self.parts:
+            knots = np.asarray(part['knots'], dtype=float)
+            coefficients = np.asarray(part['coefficients_m'], dtype=float)
+            key = (knots.shape, knots.tobytes(), coefficients.shape, coefficients.tobytes())
+            if key not in curves:
+                curves[key] = BSpline(knots, coefficients, 3, extrapolate=False)
+            self.curves.append(curves[key])
         if not len(self.parts) or not np.isfinite(self.ends).all() or np.any(np.diff(np.r_[0., self.ends]) <= 0):
             raise ValueError('Invalid continuous reference intervals')
         for i, p in enumerate(self.parts):

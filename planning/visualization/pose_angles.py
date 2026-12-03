@@ -12,7 +12,6 @@ import threading
 from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
-import mujoco
 import numpy as np
 import open3d as o3d
 
@@ -26,8 +25,8 @@ from planning.config import Config, resolve_pose_angles, PLANNING_MODES, BOUNDED
 from planning.infrastructure.collision import mesh_from_geom
 from planning.infrastructure.poses import TCP_FRAME_ID, unit
 from planning.pose_search.constraints import axis_convention, gravity_frame, target_at, tool_rotation
-from planning.simple import orient_reference, representative_source
-from perception.session import CAMERA_FRAMES, DEFAULT_SESSION_CAMERA_FRAME, load_session_region
+from planning.pose_search.regional import orient_reference, representative_source
+from perception.sessions import CAMERA_FRAMES, DEFAULT_SESSION_CAMERA_FRAME, load_session_region
 from planning.session import build_session_simulation
 from .planning_jobs import PlanningJobs
 
@@ -100,7 +99,7 @@ class PosePreview:
         prepared = self.get_region(region)
         self.world = (body_transform(self.model, self.data, prepared.inputs.jaw)
                       if prepared.world_from_scan is None else prepared.world_from_scan)
-        anchor = representative_source(prepared.geometry, SweepOptions())
+        anchor = representative_source(prepared.geometry)
         self.origin = self.world[:3, :3] @ anchor['point_scan_m'] + self.world[:3, 3]
         self.mesh = o3d.io.read_triangle_mesh(str(prepared.inputs.scan))
         if not self.mesh.has_triangles():
@@ -155,7 +154,7 @@ class PosePreview:
 
     def region_record(self, name):
         prepared = self.get_region(name)
-        anchor = representative_source(prepared.geometry, SweepOptions())
+        anchor = representative_source(prepared.geometry)
         stations = prepared.reference.samples(.00025)
         points = np.array([prepared.reference.evaluate(s) for s in stations])
         index = int(np.argmin(np.linalg.norm(points-anchor['point_scan_m'], axis=1)))

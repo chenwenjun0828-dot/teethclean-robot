@@ -3,7 +3,9 @@ from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import asdict
 import io
 import json
+import os
 from pathlib import Path
+import shutil
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -16,8 +18,8 @@ from pipeline.tracking import run_tracking
 from planning.config import Config, SweepOptions
 from planning.infrastructure.io import dump, fingerprint, Inputs
 from planning.infrastructure.trajectory import Trajectory
-from planning.test_sweep import build_reference
-from planning.test_sweep import straight_geometry, prepared_region
+from tests.test_sweep import build_reference
+from tests.test_sweep import straight_geometry, prepared_region
 
 
 class PipelinePlanningModeTests(unittest.TestCase):
@@ -192,6 +194,115 @@ class PipelinePlanningModeTests(unittest.TestCase):
                     run_pipeline(output_dir=output, duration_s=value)
                 self.assertFalse(output.exists())
             scene.assert_not_called()
+
+
+class TrackingManifestTests(unittest.TestCase):
+    """Restore saved perception through tracking without running a robot."""
+
+    def setUp(self):
+        from perception.regions.io import Inputs
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.scan = self.root/'scan.ply'
+        shutil.copyfile(Inputs.defaults('mandibular').scan, self.scan)
+        inputs = Inputs('mandibular', self.scan, self.root/'line.obj', self.root/'prediction')
+        self.prepared = prepared_region(inputs=inputs)
+        self.prepared.geometry.report['inputs'] = {'scan': fingerprint(self.scan)}
+        self.regions = self.root/'regions'
+        self.region_file = self.prepared.save(self.regions/'outer_front')
+        self.manifest = self.regions/'perception_regions.json'
+        self.record = {'schema_version': 1, 'module': 'perception', 'path_base': 'manifest',
+                       'regions': {'outer_front': 'outer_front/perception_region.json'}}
+        dump(self.manifest, self.record)
+        self.registration = self.root/'registration'
+        self.registration.mkdir()
+        dump(self.registration/'registration_report.json', {'config': {
+            'mandibular_mesh': str(self.scan), 'mandibular_line': str(inputs.topology)}})
+        self.output = self.root/'tracking'
+        self.model_data = (object(), object())
+        bundle = SimpleNamespace(camera_name='global', world_from_camera=np.eye(4),
+                                 world_from_scan=np.eye(4))
+        self.enterContext(patch('pipeline.tracking.load_registered_paths', return_value=bundle))
+        self.enterContext(patch('pipeline.tracking.camera_world_transform_m', return_value=np.eye(4)))
+        self.planner = self.enterContext(patch('pipeline.tracking.plan',
+            side_effect=RuntimeError('planning boundary reached')))
+        self.execute = self.enterContext(patch('pipeline.tracking.execute'))
+
+    def track(self):
+        return run_tracking(self.registration, output_dir=self.output,
+                            model_data=self.model_data, headless=True)
+
+    def assert_restored_region_reaches_planning(self):
+        with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, 'planning boundary reached'):
+            self.track()
+        self.planner.assert_called_once()
+        loaded = self.planner.call_args.args[0]
+        self.assertEqual(loaded.region, 'outer_front')
+        self.assertEqual(loaded.inputs.scan, self.scan)
+        self.assertEqual(loaded.output_dir, self.region_file.parent)
+        for station in np.linspace(0, loaded.reference.end, 11):
+            np.testing.assert_array_equal(loaded.reference.evaluate(station), self.prepared.reference.evaluate(station))
+            np.testing.assert_array_equal(loaded.reference.normal(station), self.prepared.reference.normal(station))
+        self.execute.assert_not_called()
+
+    def test_relative_manifest_restores_region_from_another_working_directory(self):
+        elsewhere = self.root/'other_cwd'
+        elsewhere.mkdir()
+        previous = Path.cwd()
+        try:
+            os.chdir(elsewhere)
+            self.assert_restored_region_reaches_planning()
+        finally:
+            os.chdir(previous)
+
+    def test_historical_absolute_manifest_restores_region(self):
+        self.record.pop('path_base')
+        self.record['regions']['outer_front'] = str(self.region_file)
+        dump(self.manifest, self.record)
+        self.assert_restored_region_reaches_planning()
+
+    def test_missing_region_is_rejected_before_planning(self):
+        self.record['regions'] = {}
+        dump(self.manifest, self.record)
+        with self.assertRaisesRegex(ValueError, 'manifest has no region'):
+            self.track()
+        self.planner.assert_not_called()
+        self.execute.assert_not_called()
+
+    def test_invalid_manifest_contract_is_rejected_before_planning(self):
+        for change, message in (({'schema_version': 2}, 'Unsupported perception regions manifest'),
+                                ({'module': 'planning'}, 'Unsupported perception regions manifest'),
+                                ({'path_base': 'cwd'}, 'Unsupported perception path base')):
+            with self.subTest(change=change):
+                dump(self.manifest, {**self.record, **change})
+                with self.assertRaisesRegex(ValueError, message):
+                    self.track()
+                self.planner.assert_not_called()
+                self.execute.assert_not_called()
+
+    def test_changed_artifact_is_rejected_before_planning(self):
+        (self.region_file.parent/'geometry.npz').write_bytes(b'changed artifact')
+        with self.assertRaisesRegex(ValueError, 'Prepared perception artifact changed'):
+            self.track()
+        self.planner.assert_not_called()
+        self.execute.assert_not_called()
+
+    def test_changed_source_is_rejected_before_planning(self):
+        with self.scan.open('ab') as source:
+            source.write(b'changed source')
+        with self.assertRaisesRegex(ValueError, 'Perception source changed'):
+            self.track()
+        self.planner.assert_not_called()
+        self.execute.assert_not_called()
+
+    def test_missing_manifest_is_rejected_before_planning(self):
+        self.manifest.unlink()
+        with self.assertRaisesRegex(ValueError, 'Tracking requires perception regional output'):
+            self.track()
+        self.planner.assert_not_called()
+        self.execute.assert_not_called()
 
 
 class TrackingPlanningTests(unittest.TestCase):

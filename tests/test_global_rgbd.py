@@ -5,9 +5,9 @@ import mujoco
 import numpy as np
 import open3d as o3d
 from pipeline import simulation
-from perception.global_camera import (
-    capture_rgbd, selection_mask, save_capture, load_capture, load_config,
-)
+from perception.simulation.camera import capture_rgbd, selection_mask, save_capture
+from perception.infrastructure.io import load_capture
+from perception.registration.config import load_config
 
 
 class GlobalRGBDTests(unittest.TestCase):
@@ -30,22 +30,34 @@ class GlobalRGBDTests(unittest.TestCase):
 
     def test_save_reload_cloud_and_refuse_overwrite(self):
         with tempfile.TemporaryDirectory() as directory:
-            out=Path(directory)/"capture"
-            metadata=save_capture(out,self.frame,self.model,self.data,"both",self.config)
-            restored=load_capture(out)
-            np.testing.assert_array_equal(restored["depth_m"],self.frame["depth_m"])
-            cloud=o3d.io.read_point_cloud(str(out/"camera_mm.ply"))
-            self.assertEqual(len(cloud.points),metadata["valid_points"])
-            np.testing.assert_allclose(
-                np.asarray(cloud.points)[:,2],self.frame["depth_m"][restored["valid_mask"]]*1000,
-                atol=0.001,
-            )
-            with self.assertRaises(FileExistsError):
+            # The recalibrated jaws have independent scan poses. Each capture
+            # must retain its own frame and evaluation transform.
+            for jaw in ("mandibular","maxillary"):
+                out=Path(directory)/jaw
+                metadata=save_capture(out,self.frame,self.model,self.data,jaw,self.config)
+                self.assertFalse(metadata["scan_frames_shared"])
+                self.assertEqual(metadata["jaw"],jaw)
+                restored=load_capture(out)
+                np.testing.assert_array_equal(restored["depth_m"],self.frame["depth_m"])
+                cloud=o3d.io.read_point_cloud(str(out/"camera_mm.ply"))
+                self.assertEqual(len(cloud.points),metadata["valid_points"])
+                np.testing.assert_allclose(
+                    np.asarray(cloud.points)[:,2],self.frame["depth_m"][restored["valid_mask"]]*1000,
+                    atol=0.001,
+                )
+                with self.assertRaises(FileExistsError):
+                    save_capture(out,self.frame,self.model,self.data,jaw,self.config)
+                with (out/"depth_m.npy").open("ab") as handle:
+                    handle.write(b"tampered")
+                with self.assertRaises(ValueError):
+                    load_capture(out)
+
+    def test_independent_jaws_cannot_be_published_as_one_scan_frame(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out=Path(directory)/"both"
+            with self.assertRaisesRegex(ValueError,"register them separately"):
                 save_capture(out,self.frame,self.model,self.data,"both",self.config)
-            with (out/"depth_m.npy").open("ab") as handle:
-                handle.write(b"tampered")
-            with self.assertRaises(ValueError):
-                load_capture(out)
+            self.assertFalse(out.exists())
 
     def test_depth_roi_does_not_use_labels(self):
         synthetic={"depth_m":np.full((4,4),.2),"segmentation":np.full((4,4,2),-1)}

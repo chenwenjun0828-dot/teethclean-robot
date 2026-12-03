@@ -70,12 +70,6 @@ def render(directory, output=None):
              f'({report["coverage_fraction"]:.1%})  +  connectors {report["synthetic_bridge_length_mm"]:.2f} mm\n'
              f'Planning validated: {report.get("execution_ready", False)} | '
              f'Dynamics verified: {report.get("fast_dynamics_verified", False)} | simulation only')
-    policy = report.get('sweep_options', {}).get('roll_policy')
-    if policy is not None:
-        axes_audit = report.get('trace_audit', {}).get('yz_axis_audit', {})
-        title += (f'\nY/Z corridor: {policy["max_deviation_deg"]:g} deg; '
-                  f'measured Y max: {axes_audit.get("max_y_deviation_deg", float("nan")):.2f} deg; '
-                  f'roll variation: {report.get("roll_summary", {}).get("total_roll_variation_deg", float("nan")):.0f} deg')
     fig.suptitle(title, fontsize=12)
     destination = output/'continuous_sweep.png'
     fig.savefig(destination, dpi=170)
@@ -90,8 +84,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     add_parameter_file(parser)
     parser.add_argument('--plan', type=Path, required=True)
+    parser.add_argument('--out', type=Path, help='Diagnostic image directory; defaults to the plan directory')
     args = parse_parameters(parser, argv)
-    print(render(args.plan).resolve())
+    print(render(args.plan, args.out).resolve())
 
 
 if __name__ == '__main__':

@@ -25,6 +25,6 @@ angular velocity limits. It changes only the clock and the requested TCP speed
 caps. Timing profile version 4 invalidates caches made by the earlier policy
 that silently increased those limits.
 
-Use `planning.view` to inspect the saved result. `planning.execute` defaults to
+Use `planning.visualization.view` to inspect the saved result. `planning.motion_planning.execution` defaults to
 90 seconds and reuses matching validated output; `--original-timing` replays the
 saved clock. Old artifact readers remain isolated from new plan generation.

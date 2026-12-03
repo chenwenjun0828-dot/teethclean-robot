@@ -2,17 +2,23 @@
 
 局部 RGB-D 牙齿点云与完整口扫模型的配准实现统一放在本目录。
 
-固定外置 D405 的真机采集、离线配准、检查点评价和实时化限制见
-[真机验证指南](../REAL_CAMERA.md)。入口为 `python -m perception.real`，
-与下文现有仿真入口并存；未提供相机到基座的标定时仅输出相机坐标。
+独立 D405 采集和固定外置相机标定分支已退役。真实数据由外部工程采集和发布，
+当前规划使用 `perception.sessions` 加载 optical session；对应 `assets/` 标定与感知资产保留。
+本目录继续提供仿真采集配准、通用离线点云配准和 `evaluation.py` 中的误差评价。
+已保存采集的相机坐标配准可继续使用；带 `T_base_camera_m` 或 `base_calibration` 的
+旧固定外置相机配置明确拒绝，不再通过该分支输出 Base 坐标。
 
 | 文件 | 职责 |
 | --- | --- |
 | `registration_workflow.py` | 检查采集与口扫是否匹配，读取或点选标志点，运行配准，保存变换、报告和叠加预览 |
+| `config.py` | 原有相机/配准配置读取、项目根路径和颌名称解析 |
+| `paths.py` | 已配准牙龈线与拓扑读取、扫描毫米到世界米的转换 |
+| `regional.py` | 对已有六区域源线进行新仿真采集和配准的适配 |
 | `automatic.py` | 无人工选点的统计离群点过滤、FPFH、RANSAC、Point-to-Plane ICP |
 | `main.py` / `__main__.py` | 独立点云自动配准运行入口、结果保存与可视化 |
 | `algorithms.py` | 加载口扫点云及牙龈线，体素下采样、法线估计，标志点初值和粗/细 point-to-plane ICP |
 | `registration_math.py` | Kabsch 刚体估计、异常标志点剔除、点坐标变换与残差计算 |
+| `evaluation.py` | 已保存配准结果的指纹检查、独立检查点误差、质量条件与静态重复性评价 |
 | `landmark_picker.py` | Open3D 左右点云配对窗口 |
 | `landmark_selection.py` | 配对顺序、撤销、完成条件及屏幕坐标计算 |
 | `__init__.py` | 提供统一的算法和流程接口，按需加载实现 |
@@ -20,6 +26,9 @@
 ## 开发与调用
 
 完整采集配准流程继续由 `perception/workflow.py` 调用 `register_capture`：
+
+`register_capture()` 直接处理业务参数、输入校验、算法调用和结果保存；不再经过
+`argparse.Namespace` 或内部 `run_register()` 包装。公开函数参数及返回目录保持不变。
 
 ```python
 from perception.registration import register_capture
@@ -67,7 +76,8 @@ registered_points = transform_points(scan_points_mm, T_camera_scan)
 因此调整 ICP 实现时需保留上述变换方向。流程再结合采集元数据转换世界坐标，单位为米。
 
 配准参数仍位于 `config/global_camera_registration.json`；
-采集、配置加载和坐标系公共工具仍位于父目录的 `global_camera.py` 与 `frames.py`。
+仿真采集位于 `perception.simulation.camera`，配置加载位于本目录 `config.py`，
+坐标与文件读写能力位于 `perception.infrastructure`。通用配准不依赖仿真渲染模块。
 人工算法及其默认参数保持不变。配准实现只保留在本目录中，
 父目录中的旧兼容入口已删除；项目调用、测试及点选模块均使用本目录的新导入路径。
 新增或修改配准实现请编辑本目录中的文件。
@@ -157,6 +167,7 @@ registered_points = transform_points(scan_points_mm, T_camera_scan)
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest tests.test_automatic_registration -v
+.\.venv\Scripts\python.exe -m unittest tests.test_registration_evaluation -v
 ```
 
 包含完整流程的项目测试：

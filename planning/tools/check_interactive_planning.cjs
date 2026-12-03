@@ -40,7 +40,7 @@ const completeFull = process.argv[4] === '--full';
     const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#export-plan').click()]);
     await download.saveAs(path.join(output, 'planning_configuration.json'));
     const configuration = JSON.parse(await fs.readFile(path.join(output, 'planning_configuration.json'), 'utf8'));
-    assert.equal(configuration.execute, false); assert.equal(configuration.geometry_only, false);
+    assert.equal(configuration.execute, false); assert.equal(configuration.export_geometry_only, false);
     assert.equal(configuration.session_camera_frame, 'color_optical');
     assert.deepEqual(configuration.pose_angles_deg, [20, -20, 10]);
     assert.equal(configuration.standoff_mm, 3);

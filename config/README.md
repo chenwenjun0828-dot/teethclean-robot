@@ -10,9 +10,11 @@
 其他配置文件分别负责：
 
 - `global_camera_registration.json`：仿真相机、配准和扫描路径。
-- `real_camera_registration.json`：RealSense 采集和实机配准参数。
 - `pipeline_outer_front.example.md`：六区域参数含义与运行边界。
 - `oral_settings.py`：口腔开口和下颌张口角。
+
+独立真实 D405 采集及固定外置相机标定配置已退役。当前真实感知结果通过
+`perception_session` 选择已发布 optical 数据包，配套标定资产仍保留在 `assets/calibration/`。
 
 ## Planning 命令参数
 
@@ -24,20 +26,23 @@
 | `python -m planning.visualization.pose_angles` | `planning_pose_angles.json` | 三角度交互滑块选角 |
 | `python -m planning` | `planning_local_surface.json` | 局部牙面参考，50/0/50°，允许各角 ±5° 修正 |
 | `python -m planning.visualization.pose_angles` | `planning_pose_angles_local_surface.json` | 同一局部牙面参考与参数的姿态预览 |
-| `python -m planning.view` | `planning_view.json` | 轨迹回放、截图或 GIF |
-| `python -m planning.preview` | `planning_preview.json` | 连续参考与 TCP 轨迹诊断图 |
-| `python -m planning.sweep_preview` | `planning_preview.json` | 直接导出同一连续路径诊断图 |
-| `python -m planning.segment_map` | `planning_segment_map.json` | 将区域诊断图导出至指定目录 |
-| `python -m planning.retime` | `planning_retime.json` | 在保留路径的前提下重新计时并验收 |
-| `python -m planning.execute` | `planning_execute.json` | 加载并执行已验证的仿真轨迹 |
+| `python -m planning.visualization.view` | `planning_view.json` | 轨迹回放、截图或 GIF |
+| `python -m planning.visualization.sweep_preview` | `planning_preview.json` | 连续参考与 TCP 轨迹诊断图 |
+| `python -m planning.visualization.sweep_preview` | `planning_segment_map.json` | 将区域诊断图导出至指定目录 |
+| `python -m planning.motion_planning.timing` | `planning_retime.json` | 在保留路径的前提下重新计时并验收 |
+| `python -m planning.motion_planning.execution` | `planning_execute.json` | 加载并执行已验证的仿真轨迹 |
 
-这些命令对应的 `planning.visualization.*`、`planning.motion_planning.*` 实现入口也支持同样参数。
+命令直接使用 `planning.visualization.*`、`planning.motion_planning.*` 实现入口。
 角度查看器默认使用附带数据，可在准备感知结果之前单独打开：
 
 ```powershell
 $py = ".\.venv\Scripts\python.exe"
 & $py -m planning.visualization.pose_angles --params config/planning_pose_angles.json
 ```
+
+`planning_pose_angles.json` 现使用 `20261130_162655` session 和双颌显示，恢复拍摄关节角，
+不能与 `--jaw-opening-deg` 混用。`planning_session_optical_preview.json` 同样读取本批，
+几何导出目录为 `outputs/planning/session_20261130_optical_preview`；这不进行运动验收。
 
 主规划参数文件默认读取 README 第 3 节生成的 `outputs/tutorial/manual/regions/outer_front`，
 输出至 `outputs/planning/outer_front`。其余轨迹命令默认读取该输出目录。
@@ -46,8 +51,8 @@ $py = ".\.venv\Scripts\python.exe"
 ```powershell
 & $py -m planning --params config/planning_outer_front.json --dry-run
 & $py -m planning --params config/planning_outer_front.json --out outputs/planning/my_front
-& $py -m planning.view --params config/planning_view.json --plan outputs/planning/my_front --no-paused
-& $py -m planning.preview --params config/planning_preview.json --plan outputs/planning/my_front
+& $py -m planning.visualization.view --params config/planning_view.json --plan outputs/planning/my_front --no-paused
+& $py -m planning.visualization.sweep_preview --params config/planning_preview.json --plan outputs/planning/my_front
 ```
 
 `planning_retime.json` 指定目标总时长 90 s；改变 `duration` 时建议同时修改 `out` 的目录名。
@@ -68,6 +73,11 @@ $py = ".\.venv\Scripts\python.exe"
 参数优先级为内置默认值 < JSON < 显式命令行；不指定 `--params` 时保持原用法。
 `--config` 只选择 pipeline 的相机/配准配置，`--params` 选择对应命令的运行参数。
 
+姿态规划只通过 `planning_mode` 选择 `simple`（区域固定）、`local_surface`（局部牙面）、
+`continuous`（局部严格），使用 `pose_angles_deg` 提供三角度。
+`orientation_policy`、`orientation_deviation_deg`、`wrist_reference_deg` 已从新请求参数中移除；
+旧 fixed 策略元数据仅在保存产物读取时兼容，额外姿态策略产物必须重新规划。
+
 JSON 顶层为对象，键名使用 argparse 的参数名，通常将 CLI 中的 `-` 改为 `_`。
 数组如 `pose_angles_deg: [6.37, 13.26, -0.4]`，布尔值使用 `true`/`false`，
 可选未设置的参数可以用 `null`。不接受注释、重复键、未知键、非有限数字或不匹配的类型。
@@ -75,6 +85,11 @@ JSON 顶层为对象，键名使用 argparse 的参数名，通常将 CLI 中的
 `--headless/--no-headless`、`--paused/--no-paused` 等可以覆盖文件中的布尔值。
 文件中的 `no_browser=true` 用 `--browser` 取消，`no_output=true` 用 `--save-output` 取消。
 pipeline 使用 `offset_mm`/`output`；独立 planning 使用 `standoff_mm`/`out`。
+
+Planning 的 `export_geometry_only=true` 仅导出几何，不生成 IK 或轨迹；使用
+`--no-export-geometry-only` 可覆盖它。旧顶层键 `geometry_only` 和旧开关
+`--geometry-only` 已移除，旧任务参数重新运行前需在新参数文件中迁移名称。
+`check_mode="geometry_only"` 仍表示运行可达性规划、跳过碰撞和动力学；不要改动该值。
 
 六区域源数据及顺序由 `assets/regional_paths/` 的 manifest 决定。
 旧三分区配置已删除；主流程和主规划示例不锁定总时长，也不扩大裁剪范围。

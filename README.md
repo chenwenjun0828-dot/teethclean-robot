@@ -2,6 +2,13 @@
 
 本项目提供从仿真 RGB-D 采集、口扫配准和牙龈线处理，到器械姿态选择、轨迹规划、位置控制与恒力实验的模块化工作流。
 
+**2026-11-30 重新标定批次：**默认仿真双颌位姿及 `config/planning_pose_angles.json`
+使用 `20261130_162655` / 手眼 `30`。运行
+`.\.venv\Scripts\python.exe -m planning.visualization.pose_angles --params config/planning_pose_angles.json`
+可检查新双颌和拍摄关节姿态。见[本批交接](docs/integration/2026-11-30-recalibration-handoff.md)
+及[仿真接入验证](docs/integration/2026-11-30-recalibrated-teeth-simulation.md)。旧 `20261113_220209`
+和以下历史轨迹仅供追溯，不能用于新场景执行；本批仍为仿真输入，禁止真机执行。
+
 **2026-11-16 开发交接：**优先阅读[几何轨迹、力控与真机接入使用说明](docs/integration/2026-11-16-developer-handoff.md)，
 其中列出当前真实采集 session、`35/-20/15°` 几何轨迹复现、力控代码与接入缺口、ROS 1 部署流程。
 当前轨迹仅通过几何检查，尚不可执行；下文原仿真教程及历史验收不能替代当前 session 的碰撞、恒力或实机验收。
@@ -54,12 +61,10 @@ $py = ".\.venv\Scripts\python.exe"
 | `requirements-simulation.txt` | 可选的轻量 MuJoCo 场景依赖，不能独立支撑完整 pipeline |
 | `requirements-perception.txt` | 保留的完整流程依赖入口，与 `requirements.txt` 一致 |
 | `requirements-perception-lock.txt` | 已验证的完整依赖版本；配合 `-c` 约束安装，也可用 `-r` 安装全部锁定包 |
-| `requirements-real-camera.txt` | 可选 D405 SDK 和完整流程依赖 |
 | `requirements-animation.txt` | 可选 FFmpeg 视频导出依赖；README 的 GIF 已由完整运行依赖中的 Pillow 支持 |
 
 ```powershell
 # 按需安装
-& $py -m pip install -r requirements-real-camera.txt -c requirements-perception-lock.txt
 & $py -m pip install -r requirements-animation.txt -c requirements-perception-lock.txt
 ```
 
@@ -99,7 +104,7 @@ CLI 三角度为 **度**，关节角为 **rad**，时间为 **s**，力为 **N**
 $run = "outputs/tutorial/full_front"
 & $py -m pipeline.run --params config/pipeline_outer_front.json --output $run --headless
 $plan = "$run/tracking"
-& $py -m planning.view --plan $plan --speed 1
+& $py -m planning.visualization.view --plan $plan --speed 1
 ```
 
 示例使用 `simple` 模式、三角度 `[6.37, 13.26, -0.4]`、张口 20°、离面 1.8 mm、清扫速度上限 1 mm/s。
@@ -170,7 +175,8 @@ GUI 回放窗口需手动关闭后命令才返回；人工配准还需要完成�
 @'
 import json
 from pathlib import Path
-from perception.global_camera import load_config, capture_rgbd, save_capture
+from perception.registration.config import load_config
+from perception.simulation.camera import capture_rgbd, save_capture
 from pipeline.simulation import create_simulation
 from pipeline.oral import load_jaw_settings, jaw_overrides
 
@@ -205,7 +211,7 @@ print("Valid points:", metadata["valid_points"])
 from pathlib import Path
 import numpy as np
 from perception.registration import register_capture
-from perception.gingival_line import load_registered_paths
+from perception.registration.paths import load_registered_paths
 
 root = Path("outputs/tutorial/manual").resolve()
 registered = register_capture(root / "capture", root / "registration_config.json",
@@ -386,12 +392,12 @@ $selected = "outputs/tutorial/selected_pose"
   --perception-result $prepared --region outer_front --planning-mode simple `
   --pose-angles-deg 6.37 13.26 -0.4 --standoff-mm 1.8 --jaw-opening-deg 20 `
   --headless --out $selected
-& $py -m planning.view --params config/planning_view.json --plan $selected
-& $py -m planning.preview --params config/planning_preview.json --plan $selected
+& $py -m planning.visualization.view --params config/planning_view.json --plan $selected
+& $py -m planning.visualization.sweep_preview --params config/planning_preview.json --plan $selected
 ```
 
 `$selected` 必须是新的输出目录。查看器不求解 IK，也不验收碰撞或动力学；完整规划可能在每角 ±5° 内修正姿态，
-应通过 `planning.view` 检查实际轨迹，并确认 `planning_report.json` 的 `execution_ready=true`。
+应通过 `planning.visualization.view` 检查实际轨迹，并确认 `planning_report.json` 的 `execution_ready=true`。
 下载的姿态 JSON 带有 `preview_only=true`、`execution_ready=false`，用于记录候选参数，不能直接作为 `--params` 配置或控制轨迹。
 更多模块细节见 [查看器说明](planning/visualization/README.md)。
 
@@ -408,19 +414,19 @@ $candidate = "outputs/tutorial/front_candidate"
   --joint-step-rad 1 --max-orientation-step-deg 30 `
   --speed-mm-s 1 --transfer-speed-mm-s 150 `
   --check-mode geometry_only --out $candidate
-& $py -m planning.view --plan $candidate --paused --speed 1
+& $py -m planning.visualization.view --plan $candidate --paused --speed 1
 ```
 
 观察起点、中段、终点的工具尖位置、杆部方向、关节跳变，以及同颌/对颌关系。
 空格暂停/继续，`N`/`P` 前后逐路点，`R` 回起点；鼠标旋转、平移和缩放。
 `--waypoint 100` 或 `--time 20 --paused` 可定位，`--camera 0` 至 `11` 选择预设视角。
-修改三角度后用新目录重跑；`planning.view` 回放实际规划姿态，滑块选角使用上一节的独立查看器。
+修改三角度后用新目录重跑；`planning.visualization.view` 回放实际规划姿态，滑块选角使用上一节的独立查看器。
 
 ![器械姿态与牙龈轨迹仿真预览](docs/images/tool_pose.png)
 
 图：本次**完整验证轨迹**在第 12 秒的回放，青色为参考路径、红点为 TCP，不是接触证明。
 候选模式使用同一查看器，但不查碰撞、不跑动力学，始终 `execution_ready=false`。
-另一个参数 `--geometry-only` 仅导出几何、不生成 IK，不能替代 `--check-mode geometry_only`。
+另一个参数 `--export-geometry-only` 仅导出几何、不生成 IK，不能替代 `--check-mode geometry_only`。
 
 ### 4.4 用所选角度完成规划与审计
 
@@ -433,8 +439,8 @@ $plan = "outputs/tutorial/front_full"
   --joint-step-rad 1 --max-orientation-step-deg 30 `
   --speed-mm-s 1 --transfer-speed-mm-s 150 `
   --check-mode full --headless --out $plan
-& $py -m planning.preview --plan $plan
-& $py -m planning.view --plan $plan --speed 1
+& $py -m planning.visualization.sweep_preview --plan $plan
+& $py -m planning.visualization.view --plan $plan --speed 1
 ```
 
 `full` 重新进行姿态搜索、完整工具/双颌网格与自碰撞检查、进出场、时序和实际动力学验收。
@@ -453,15 +459,15 @@ $plan = "outputs/tutorial/front_full"
 | `trajectory.npz` | 带原始时序及插值信息的关节轨迹 |
 | `trace_audit.json/.csv`、`dynamics_validation.json` | 独立 FK、姿态、运动和动力学验收 |
 | `sweep_reference.json` | 连续参考及本次规划姿态策略 |
-| `continuous_sweep.png/.svg` | `planning.preview` 静态诊断图 |
+| `continuous_sweep.png/.svg` | `planning.visualization.sweep_preview` 静态诊断图 |
 
 ```powershell
-& $py -m planning.view --plan $plan --time 12 --camera 10 --snapshot outputs/tutorial/tool_pose.png
-& $py -m planning.view --plan $plan --speed 5 --fps 10 --gif outputs/tutorial/trajectory.gif
+& $py -m planning.visualization.view --plan $plan --time 12 --camera 10 --snapshot outputs/tutorial/tool_pose.png
+& $py -m planning.visualization.view --plan $plan --speed 5 --fps 10 --gif outputs/tutorial/trajectory.gif
 ```
 
 查看器只回放关节状态，不运行控制；`--speed` 只改变回放速度。
-修改执行时长需要重新验收，见第 4.5.6 节的 `planning.retime`。
+修改执行时长需要重新验收，见第 4.5.6 节的 `planning.motion_planning.timing`。
 入门先使用主规划自动时长；直接在主规划中设置 `--duration` 会改变该入口的时序约束配置，不能等同于对已有轨迹做重计时。
 详见 [planning](planning/README.md) 和 [motion_planning](planning/motion_planning/README.md)。
 
@@ -476,12 +482,11 @@ $plan = "outputs/tutorial/front_full"
 | --- | --- | --- |
 | `planning` | [planning_outer_front.json](config/planning_outer_front.json) | 感知区域 → 规划、审计与动力学验证结果 |
 | `planning.visualization.pose_angles` | [planning_pose_angles.json](config/planning_pose_angles.json) | 感知区域或附带数据 → 浏览器姿态滑块与候选参数 |
-| `planning.view` | [planning_view.json](config/planning_view.json) | 规划目录 → MuJoCo 回放、PNG 或 GIF |
-| `planning.preview` | [planning_preview.json](config/planning_preview.json) | 规划目录 → 连续参考与 TCP 路径诊断图 |
-| `planning.sweep_preview` | [planning_preview.json](config/planning_preview.json) | 规划目录 → 同一连续路径诊断图，直接调用绘图入口 |
-| `planning.segment_map` | [planning_segment_map.json](config/planning_segment_map.json) | 规划目录 → 指定目录中的区域诊断图 |
-| `planning.retime` | [planning_retime.json](config/planning_retime.json) | 已验证规划 → 新时序、新审计和动力学验证 |
-| `planning.execute` | [planning_execute.json](config/planning_execute.json) | 已验证规划 → 位置控制仿真或复用已有动力学验收 |
+| `planning.visualization.view` | [planning_view.json](config/planning_view.json) | 规划目录 → MuJoCo 回放、PNG 或 GIF |
+| `planning.visualization.sweep_preview` | [planning_preview.json](config/planning_preview.json) | 规划目录 → 连续参考与 TCP 路径诊断图 |
+| `planning.visualization.sweep_preview` | [planning_segment_map.json](config/planning_segment_map.json) | 规划目录 → 指定目录中的区域诊断图 |
+| `planning.motion_planning.timing` | [planning_retime.json](config/planning_retime.json) | 已验证规划 → 新时序、新审计和动力学验证 |
+| `planning.motion_planning.execution` | [planning_execute.json](config/planning_execute.json) | 已验证规划 → 位置控制仿真或复用已有动力学验收 |
 
 #### 4.5.1 JSON 格式与覆盖规则
 
@@ -502,7 +507,7 @@ $plan = "outputs/tutorial/front_full"
 | --- | --- |
 | `headless: true`、`execute: true` | `--no-headless`、`--no-execute` |
 | `paused: true`、`original_timing: true` | `--no-paused`、`--no-original-timing` |
-| `geometry_only: true`、`dry_run: true` | `--no-geometry-only`、`--no-dry-run` |
+| `export_geometry_only: true`、`dry_run: true` | `--no-export-geometry-only`、`--no-dry-run` |
 | `no_browser: true`、`no_output: true` | `--browser`、`--save-output` |
 
 pipeline 的文件使用 `offset_mm` / `output`，独立 planning 使用 `standoff_mm` / `out`，不能直接混用。
@@ -548,7 +553,7 @@ $plan = "outputs/planning/my_front"
 | --- | --- |
 | `duration` | 正的目标总时长，单位为 s，包含进出场；省略时自动决定时长，指定后仍可能无解 |
 | `dry_run` | 仅检查输入和配置，不运行 IK、碰撞或动力学 |
-| `geometry_only` | 仅导出几何，在姿态搜索前停止；不同于 `check_mode="geometry_only"` |
+| `export_geometry_only` | 仅导出几何，在姿态搜索前停止；不同于 `check_mode="geometry_only"` |
 | `no_output` | 在临时目录运行，结束后删除产物；不能与 `execute` 或 `dry_run` 同用 |
 | `motion_mode` | `non-contact` / `contact`；后者要求 `standoff_mm=0`，不启用恒力控制 |
 | `mount_position_mm` | 机器人安装位置 `[x, y, z]`，单位为 mm；修改后重新验证可达性和碰撞 |
@@ -557,7 +562,7 @@ $plan = "outputs/planning/my_front"
 | `scan`、`topology`、`prediction_dir`、`regional_dataset` | 从原始扫描、线拓扑、匹配分割和六区数据准备感知区域的兼容入口；不能与 `perception_result` 混用 |
 | `world_from_scan`、`sweep_trim_mm` | 原始输入预处理所用的米制配准矩阵 `.npy` 和整区端点裁剪量（mm）；已保存感知曲线的变换、裁剪应在 perception 阶段修改并重新导出 |
 
-`geometry_only=true` 不能与 `check_mode="geometry_only"` 同用，这两种输出也都不能执行。
+`export_geometry_only=true` 不能与 `check_mode="geometry_only"` 同用，这两种输出也都不能执行。
 完整输出和验收字段见第 4.4 节；`--dry-run` 通过只表示输入与配置检查通过。
 
 #### 4.5.3 角度滑块：planning.visualization.pose_angles
@@ -573,18 +578,18 @@ $plan = "outputs/planning/my_front"
 决定初始姿态；`model_scope` 选择牙模范围，`port` 和 `no_browser` 控制本地服务。
 所有字段、滑块操作及截图见第 4.2 节。这里生成的是候选姿态，不能直接作为轨迹执行。
 
-#### 4.5.4 回放与图片导出：planning.view
+#### 4.5.4 回放与图片导出：planning.visualization.view
 
 ```powershell
 $plan = "outputs/planning/my_front"
-& $py -m planning.view --params config/planning_view.json --plan $plan
+& $py -m planning.visualization.view --params config/planning_view.json --plan $plan
 # 覆盖配置中的 paused=true，直接开始播放
-& $py -m planning.view --params config/planning_view.json --plan $plan --no-paused --speed 2
+& $py -m planning.visualization.view --params config/planning_view.json --plan $plan --no-paused --speed 2
 # 定位并导出截图，完成后退出
-& $py -m planning.view --params config/planning_view.json --plan $plan `
+& $py -m planning.visualization.view --params config/planning_view.json --plan $plan `
   --time 12 --snapshot outputs/tutorial/selected_pose.png
 # 导出整条轨迹的 GIF，完成后退出
-& $py -m planning.view --params config/planning_view.json --plan $plan `
+& $py -m planning.visualization.view --params config/planning_view.json --plan $plan `
   --speed 5 --fps 10 --gif outputs/tutorial/selected_pose.gif
 ```
 
@@ -605,33 +610,31 @@ $plan = "outputs/planning/my_front"
 仅几何导出没有 `trajectory.npz` 时，不能使用时间定位、路点定位或 GIF 导出。
 回放仅设置关节状态供观察，不运行控制器；执行见第 4.5.7 节和第 5 节。
 
-#### 4.5.5 诊断图：preview、sweep_preview 与 segment_map
+#### 4.5.5 诊断图：planning.visualization.sweep_preview
 
 ```powershell
 $plan = "outputs/planning/my_front"
-& $py -m planning.preview --params config/planning_preview.json --plan $plan
-& $py -m planning.sweep_preview --params config/planning_preview.json --plan $plan
-& $py -m planning.segment_map --params config/planning_segment_map.json `
+& $py -m planning.visualization.sweep_preview --params config/planning_preview.json --plan $plan
+& $py -m planning.visualization.sweep_preview --params config/planning_segment_map.json `
   --plan $plan --out outputs/tutorial/selected_segment_map
 ```
 
 | 命令 | JSON 参数 | 输出位置 |
 | --- | --- | --- |
-| `planning.preview` | `plan`，必填 | `$plan/continuous_sweep.png` 和 `.svg` |
-| `planning.sweep_preview` | `plan`，必填；与 preview 共用配置 | 同上，当前六区域规划调用同一绘图实现 |
-| `planning.segment_map` | `plan`，必填；`out` 指定导图目录 | `out/continuous_sweep.png` 和 `.svg`；样例 `out` 为 `outputs/planning/segment_map` |
+| `planning.visualization.sweep_preview` | `plan`，必填 | `$plan/continuous_sweep.png` 和 `.svg` |
+| `planning.visualization.sweep_preview` | `plan`，必填；`out` 指定导图目录 | `out/continuous_sweep.png` 和 `.svg`；样例 `out` 为 `outputs/planning/segment_map` |
 
 这三个入口当前展示同一连续区域参考，包括离面 TCP 轨迹、平面投影、牙位、端点和源线保留统计。
 前两个入口无需重复运行；需要另外保存一份图时使用 `segment_map`。
 导图会更新目标位置的同名图片，不修改轨迹或重新运行规划、碰撞和动力学验证。
 
-#### 4.5.6 独立重计时：planning.retime
+#### 4.5.6 独立重计时：planning.motion_planning.timing
 
 读取已验证的固定关节路径，在新的输出目录重新生成时序并审计，不重新选择角度或搜索 IK：
 
 ```powershell
 $plan = "outputs/planning/my_front"
-& $py -m planning.retime --params config/planning_retime.json `
+& $py -m planning.motion_planning.timing --params config/planning_retime.json `
   --plan $plan --out outputs/planning/my_front_90s
 ```
 
@@ -652,18 +655,18 @@ $plan = "outputs/planning/my_front"
 
 ```powershell
 # 执行上面通过验收的重计时结果，保留它的 90 s 时序
-& $py -m planning.execute --params config/planning_execute.json --plan outputs/planning/my_front_90s
+& $py -m planning.motion_planning.execution --params config/planning_execute.json --plan outputs/planning/my_front_90s
 ```
 
-#### 4.5.7 轨迹执行：planning.execute
+#### 4.5.7 轨迹执行：planning.motion_planning.execution
 
 默认示例使用已保存的原时序，避免自动重计时：
 
 ```powershell
 $plan = "outputs/planning/my_front"
-& $py -m planning.execute --params config/planning_execute.json --plan $plan
+& $py -m planning.motion_planning.execution --params config/planning_execute.json --plan $plan
 # 显示 MuJoCo 执行窗口
-& $py -m planning.execute --params config/planning_execute.json --plan $plan --no-headless
+& $py -m planning.motion_planning.execution --params config/planning_execute.json --plan $plan --no-headless
 ```
 
 | JSON 参数 | 样例值 | 含义 |
@@ -678,7 +681,7 @@ $plan = "outputs/planning/my_front"
 也可由执行入口自动完成“先重计时再执行”：
 
 ```powershell
-& $py -m planning.execute --params config/planning_execute.json --plan $plan `
+& $py -m planning.motion_planning.execution --params config/planning_execute.json --plan $plan `
   --no-original-timing --duration 90
 ```
 
@@ -686,9 +689,9 @@ $plan = "outputs/planning/my_front"
 不会覆盖源路径，重计时失败则停止，不进入执行；源运动限制和验收要求同第 4.5.6 节。
 保持 `original_timing=true` 时，单独修改 `duration` 或重计时速度参数不会改变执行时序。
 
-`planning.execute` 使用位置控制，恒力实验使用第 5.3 节的 `control.force`。
+`planning.motion_planning.execution` 使用位置控制，恒力实验使用第 5.3 节的 `control.force`。
 需要明确重复进行一次位置控制实验时，使用第 5.2 节的 `control.position`；
-`planning.execute --headless` 复用已有动力学结果不表示又做了一次独立实验。
+`planning.motion_planning.execution --headless` 复用已有动力学结果不表示又做了一次独立实验。
 执行报告在最终选定的规划目录中；失败的重计时目录、候选姿态 JSON 和仅几何输出均不能执行。
 
 ## 5. 验证与执行轨迹
@@ -775,26 +778,27 @@ MuJoCo 凸包接触代理与原扫描表面不一致，出现力信号不能单�
 
 | 模块 | 接口/入口 | 开发位置 |
 | --- | --- | --- |
-| 仿真采集 | `capture_rgbd`、`save_capture` | `perception/global_camera.py`、`frames.py` |
+| 仿真采集 | `capture_rgbd`、`save_capture` | `perception/simulation/camera.py`、`infrastructure/camera_geometry.py` |
 | 牙龈线提取 | `extract_gingival_line`、提取 CLI | `perception/gingival_extraction/` |
 | 配准 | `register_capture`、`register_clouds_automatic` | `perception/registration/` |
 | 分割 | 预测校验 CLI、`load_prediction`、`clean_instances` | `perception/tooth_segmentation/` |
 | 区域几何 | `prepare_regions`、`PreparedRegion.save/load` | `perception/regions/` |
-| 姿态/IK | `planning.pipeline.run(PreparedRegion, ...)` | `planning/simple.py`、`pose_search/` |
+| 姿态/IK | `planning.pipeline.run(PreparedRegion, ...)` | `planning/pose_search/regional.py`、`pose_search/` |
 | 避碰/时序/审计 | `python -m planning` | `planning/motion_planning/`、`infrastructure/` |
-| 可视化 | `planning.visualization.pose_angles`、`planning.view`、`planning.preview` | `planning/visualization/` |
+| 可视化 | `planning.visualization.pose_angles`、`planning.visualization.view`、`planning.visualization.sweep_preview` | `planning/visualization/` |
 | 位置控制 | `load_verified`、`execute`、`GingivalTCPController` | `control/position/` |
 | 恒力 | `control.force`、组件 benchmark | `control/force/` |
-| 全流程组织 | `pipeline.run`、阶段报告 | `pipeline/stages/`、`tracking.py` |
+| 全流程组织 | `pipeline.run`、阶段报告 | `pipeline/run.py`、`pipeline/tracking.py` |
 
 planning API 只接受 `PreparedRegion` 或其保存路径；拟合、裁剪和牙位归属属于 perception。
 模块通过产物、单位与指纹交接，修改算法后先验证本模块，再运行下游。
-真实 D405 使用 [真实相机指南](perception/REAL_CAMERA.md)；ROS 1 离线导出、只读核对和受保护位置回放代码见
+真实 D405 的采集与标定由外部工程完成，本仓库通过 `perception.sessions` 读取已发布的 optical 感知结果。
+独立采集和固定外置相机标定分支已退役，`assets/calibration/` 与 `assets/perception/sessions/` 继续保留。
+ROS 1 离线导出、只读核对和受保护位置回放代码见
 [硬件模块](control/hardware/README.md)。上述控制命令仅执行 MuJoCo，当前 session 禁止真机执行；真机恒力接口尚未实现。
 
 ```powershell
-& $py -m unittest discover -s tests -p 'test_*.py' -q
-& $py -m unittest discover -s planning -t . -p 'test_*.py' -q
+& $py -m unittest discover -s tests -t . -p 'test_*.py' -q
 & $py -m pipeline.run --params config/pipeline_outer_front.json --dry-run
 ```
 

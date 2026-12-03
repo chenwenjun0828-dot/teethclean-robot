@@ -1,10 +1,20 @@
 # Perception
 
 Perception converts a scene point cloud or colored oral scan into a registered
-scene, ordered gingival topology, and optional tooth-instance labels. The four
-submodules are `registration`, `gingival_extraction`, `tooth_segmentation`, and
-`regions`; each keeps its own intermediate files and can be run or
-tested independently.
+scene, ordered gingival topology, and optional tooth-instance labels.
+
+| Module | Responsibility |
+| --- | --- |
+| `infrastructure/` | Shared transforms, camera geometry, polylines and artifact IO |
+| `simulation/` | MuJoCo RGB-D snapshots and capture provenance |
+| `registration/` | Configuration, scan/camera registration, registered paths and evaluation |
+| `gingival_extraction/` | Colored-scan gingival margin extraction |
+| `tooth_segmentation/` | Prediction verification and instance cleanup |
+| `regions/` | Ordered source datasets, region names and continuous regional geometry |
+| `sessions/` | Published optical package loading, capture joints and chain audits |
+
+The root keeps `workflow.py` as the cross-module entry point. Module-specific
+implementation lives under the directories above.
 
 The main workflow is `perception.workflow.perceive_gingival_line`. Its output
 is a `PerceptionResult` containing the scan-to-world transform, registration
@@ -21,13 +31,36 @@ extraction, simulated acquisition, registration and region-export commands.
 
 ![Registration overlay from the same simulation](../docs/images/registration.png)
 
-For a fixed external D405, use `python -m perception.real`: `capture` saves
-native depth-optical RGB-D artifacts, `recrop` reprocesses saved geometry, and
-`register` replays the existing automatic/manual registration without MuJoCo.
-Checkpoint evaluation, static repeatability and offline eye-to-hand calibration
-are also available. Uncalibrated runs only produce camera coordinates.
-See [D405 capture, validation and real-time roadmap](REAL_CAMERA.md) for commands,
-file formats, measurement limits and the remaining work for live tracking.
+Real D405 acquisition and calibration are maintained outside this repository.
+`perception.sessions` loads published optical perception results, including the 1130
+session, without connecting to a camera. Calibration assets under
+`assets/calibration/` and published sessions under `assets/perception/sessions/`
+remain required. The independent acquisition, fixed external-camera calibration
+and real-camera CLI have been retired.
+
+Generic point-cloud registration and `registration/evaluation.py` remain available.
+Saved captures can still be checked and registered in camera coordinates; the
+retired fixed-camera Base configuration is explicitly rejected. The simulation
+workflow still captures MuJoCo RGB-D frames.
+
+The old root imports have been removed. Import camera capture from
+`perception.simulation.camera`, registered gingival paths from
+`perception.registration.paths`, regional datasets from `perception.regions.sources`,
+and published packages from `perception.sessions`. Function names, CLI arguments,
+units and JSON/NPZ formats are unchanged. Basic geometry and region names can be
+imported without loading the simulator or full region construction.
+
+Saved regional manifests are loaded through `PreparedRegion.load_from_manifest()`;
+tracking uses the same loader when restoring from disk, so manifest-relative paths
+resolve independently of the working directory and retain artifact/source checks.
+`RegisteredPaths` no longer carries the unused `sampling_spacing_m` field; curve
+and planning sampling still use their existing, separate parameters.
+
+Region preparation shares validation and construction between single/batch APIs.
+Batch output uses one shared jaw mesh; standalone saves keep their own mesh.
+Formal geometry files are separate from optional tooth-mesh diagnostics, requested
+with `perception.regions --diagnostics` or the corresponding Python argument.
+Existing standalone/shared manifests remain readable; see [region exports](regions/README.md).
 
 Useful isolated commands include `python -m perception.registration --help` and
 `python -m perception.tooth_segmentation --help`. The gingival extractor is

@@ -7,12 +7,12 @@ import numpy as np
 from .config import RegionConfig, SweepOptions, REGION_ORDER, continuous_path_kind
 from .continuous import SweepPath
 from .geometry import Geometry, Stroke
-from .io import Inputs, dump, fingerprint, validate_transform, manifest_path
+from .io import Inputs, dump, fingerprint, validate_transform, manifest_path, relative_path
 
 
 def resolve_regional_dataset(inputs, dataset=None):
     """Require a matching regional source; never fall back to extracted topology."""
-    from perception.regional_paths import load_regional_paths, RegionalPaths
+    from perception.regions.sources import load_regional_paths, RegionalPaths
     from .io import ROOT
     if not isinstance(dataset, RegionalPaths):
         folder = ROOT/'assets/regional_paths'/inputs.jaw if dataset is None else Path(dataset)
@@ -67,13 +67,20 @@ class PreparedRegion:
             validate_transform(self.world_from_scan)
         return self
 
-    def save(self, output):
+    def save(self, output, *, diagnostics=False):
+        """Save an independent region; optionally export tooth inspection meshes."""
+        return self._save(output, diagnostics=diagnostics)
+
+    def _save(self, output, *, shared_mesh=None, diagnostics=False):
         output = Path(output).resolve()
         output.mkdir(parents=True, exist_ok=True)
         self.geometry.save(output)
         np.savez_compressed(output/'tooth_lookup.npz', **self.lookup)
-        np.savez_compressed(output/'region_mesh.npz', vertices=self.geometry.mesh_vertices_m,
-                            faces=self.geometry.mesh_faces, labels=self.geometry.face_tooth_ids)
+        mesh = output/'region_mesh.npz' if shared_mesh is None else shared_mesh
+        if shared_mesh is None:
+            self.geometry.save_mesh(mesh)
+        if diagnostics:
+            self.geometry.export_tooth_meshes(output)
         dump(output/'continuous_gingival_line.json', self.reference.record)
         stations = self.reference.samples(.00025)
         points = np.array([self.reference.evaluate(s) for s in stations])
@@ -88,12 +95,16 @@ class PreparedRegion:
                        header='x_m,y_m,z_m', comments='')
         dump(output/'perception_region.json', {
             'schema_version': 1, 'module': 'perception', 'jaw': self.inputs.jaw,
+            'path_base': 'manifest',
             'region': self.region, 'units': {'position': 'm', 'source': 'mm'},
-            'inputs': {key: str(value) for key, value in vars(self.inputs).items()},
+            'inputs': {'jaw': self.inputs.jaw, **{key: relative_path(getattr(self.inputs, key), output)
+                                                for key in ('scan', 'topology', 'prediction')}},
             'world_from_scan_m': self.world_from_scan,
-            'files': {name: fingerprint(output/name)['sha256'] for name in (
+            'files': {name: fingerprint(mesh if name == 'region_mesh.npz' else output/name)['sha256'] for name in (
                 'geometry.json', 'geometry.npz', 'tooth_planes.json', 'tooth_lookup.npz',
                 'region_mesh.npz', 'continuous_gingival_line.json', 'continuous_gingival_line.npz')},
+            **({'artifact_paths': {'region_mesh.npz': relative_path(mesh, output)}}
+               if shared_mesh is not None else {}),
         })
         self.output_dir = output
         return output/'perception_region.json'
@@ -161,35 +172,73 @@ class PreparedRegion:
 
 
 def prepare_region(inputs, cfg=None, options=None, *, world_from_scan=None, output=None,
-                   regional_dataset=None):
+                   regional_dataset=None, diagnostics=False):
     """Perform all curve fitting and connection here, before entering planning."""
-    cfg = RegionConfig() if cfg is None else RegionConfig.from_config(cfg)
-    options = options or SweepOptions()
+    results, shared = _prepare_results(inputs, cfg, options, world_from_scan, output, regional_dataset, None)
+    result = next(iter(results.values()))
+    if output is not None:
+        result.save(output, diagnostics=diagnostics)
+        shared.validate_sources()
+    return result
+
+
+def _prepare_region(inputs, cfg, options, world_from_scan, shared):
     from .frozen import build_regional_geometry, continuous_regional_reference
-    dataset = validate_region_inputs(inputs, regional_dataset)
-    geometry, lookup = build_regional_geometry(dataset, inputs, cfg)
+    geometry, lookup = build_regional_geometry(shared.dataset, inputs, cfg, preprocessing=shared)
     reference = continuous_regional_reference(geometry, cfg, options)
     reference.record['geometry_owner'] = 'perception'
     result = PreparedRegion(inputs, geometry, lookup, reference, world_from_scan).validate(cfg.region)
-    if output is not None:
-        result.save(output)
+    shared.validate_sources()
     return result
 
 
 def prepare_regions(inputs, cfg=None, options=None, *, world_from_scan=None, output=None,
-                    regional_dataset=None, regions=None):
+                    regional_dataset=None, regions=None, diagnostics=False):
     """Export independent continuous regions; never join different regions."""
+    names = REGION_ORDER if regions is None else regions
+    results, shared = _prepare_results(inputs, cfg, options, world_from_scan, output, regional_dataset, names)
+    if output is not None:
+        output = Path(output).resolve()
+        shared_dir = output/'shared'
+        shared_dir.mkdir(parents=True, exist_ok=True)
+        shared_mesh = shared_dir/'region_mesh.npz'
+        geometry = next(iter(results.values())).geometry
+        geometry.save_mesh(shared_mesh)
+        if diagnostics:
+            geometry.export_tooth_meshes(shared_dir)
+        for name, result in results.items():
+            result._save(output/name, shared_mesh=shared_mesh)
+        shared.validate_sources()
+        dump(output/'perception_regions.json', {
+            'schema_version': 1, 'module': 'perception', 'jaw': inputs.jaw,
+            'path_base': 'manifest',
+            'region_order': list(results), 'cross_region_connections': False,
+            'regions': {name: relative_path(result.output_dir/'perception_region.json', output)
+                        for name, result in results.items()}})
+    return results
+
+
+def _prepare_results(inputs, cfg, options, world_from_scan, output, regional_dataset, regions):
+    """Validate once and build regions before publishing any artifacts."""
     cfg = RegionConfig() if cfg is None else RegionConfig.from_config(cfg)
+    options = options or SweepOptions()
+    names = (cfg.region,) if regions is None else tuple(regions)
+    if not names or len(set(names)) != len(names):
+        raise ValueError('Select at least one region, without duplicate names')
+    for name in names:
+        continuous_path_kind(name)
+    if world_from_scan is not None:
+        validate_transform(world_from_scan)
+    if output is not None:
+        output = Path(output)
+        if output.exists() and (not output.is_dir() or any(output.iterdir())):
+            raise FileExistsError(f'Output directory must be empty: {output}')
     regional_dataset = validate_region_inputs(inputs, regional_dataset)
-    names = regions or REGION_ORDER
+    from .preprocessing import preprocess_regions
+    shared = preprocess_regions(inputs, regional_dataset)
     results = {}
     for name in names:
-        results[name] = prepare_region(inputs, replace(cfg, region=name), options,
-            world_from_scan=world_from_scan, output=None if output is None else Path(output)/name,
-            regional_dataset=regional_dataset)
-    if output is not None:
-        dump(Path(output)/'perception_regions.json', {
-            'schema_version': 1, 'module': 'perception', 'jaw': inputs.jaw,
-            'region_order': list(names), 'cross_region_connections': False,
-            'regions': {name: str(result.output_dir/'perception_region.json') for name, result in results.items()}})
-    return results
+        results[name] = _prepare_region(inputs, replace(cfg, region=name), options,
+                                       world_from_scan, shared)
+    shared.validate_sources()
+    return results, shared

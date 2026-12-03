@@ -4,7 +4,7 @@ These tests pin the safety boundary of ``check_mode=geometry_only``: no
 collision query may happen, no clearance may be reported, and the result may
 never become an executable plan.
 """
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import asdict
 import io
 import json
@@ -23,15 +23,16 @@ from planning.infrastructure.robot import Robot
 from planning.motion_planning import validation as validation_module
 from planning.pose_search.continuous import (SweepFailure, candidate_nodes,
                                              solve_sweep)
-from planning.infrastructure.transfer import final_retreat, initial_approach, _edge_valid
+from planning.infrastructure.transfer import final_retreat, initial_approach
 from pipeline.simulation import create_simulation
 
 
 class GeometryOnlyConfigTests(unittest.TestCase):
-    def test_default_is_full_and_only_the_two_documented_modes_exist(self):
+    def test_default_is_full_and_partial_modes_are_explicit(self):
         self.assertEqual(Config(planning_mode='continuous').check_mode, 'full')
         self.assertFalse(Config(planning_mode='continuous').geometry_only)
-        self.assertEqual(set(CHECK_MODES), {'full', 'geometry_only'})
+        self.assertEqual(set(CHECK_MODES), {'full', 'geometry_only', 'self_collision'})
+        self.assertFalse(Config(check_mode='self_collision').geometry_only)
         self.assertTrue(Config(planning_mode='continuous', check_mode=GEOMETRY_ONLY).geometry_only)
         for value in ('collision_free', 'no-collision', '', None, True):
             with self.subTest(value=value), self.assertRaises(ValueError):
@@ -161,22 +162,16 @@ class SolveSweepTests(unittest.TestCase):
 
 
 class TransferTests(unittest.TestCase):
-    def test_geometry_only_makes_every_free_space_edge_valid(self):
-        cfg = Config(planning_mode='continuous', check_mode=GEOMETRY_ONLY)
-        predicate = _edge_valid(cfg, _BlockingChecker())
-        self.assertTrue(predicate(np.zeros(6), np.ones(6)))
-        self.assertFalse(_edge_valid(Config(planning_mode='continuous'), _BlockingChecker())(np.zeros(6), np.ones(6)))
-
     def test_straight_entry_and_home_return_skip_collision_queries_in_geometry_only(self):
         model, data = create_simulation()
         robot = Robot(model, data)
         checker = _SpyChecker(robot)
         cfg = Config(planning_mode='continuous', check_mode=GEOMETRY_ONLY)
         goal = robot.home+np.array([.03, -.02, .025, .01, -.01, .02])
-        result = initial_approach(robot, checker, cfg, goal, np.array([0., 0., 1.]))
+        result = initial_approach(robot, checker, cfg, goal)
         self.assertEqual(result['method'], 'straight_tcp_entry')
         np.testing.assert_array_equal(result['joints'][-1], goal)
-        retreat = final_retreat(robot, checker, cfg, goal, np.array([0., 0., 1.]))
+        retreat = final_retreat(robot, checker, cfg, goal)
         np.testing.assert_array_equal(retreat['joints'][-1], robot.home)
         self.assertTrue(result['audit']['passed'])
         self.assertTrue(retreat['audit']['passed'])
@@ -187,7 +182,7 @@ class MotionAuditTests(unittest.TestCase):
     def test_audit_reports_no_clearance_instead_of_a_fake_number(self):
         from planning.infrastructure.audit import audit_motion
         from planning.motion_planning.fixed_path import build
-        from planning.test_fixed_path import CartesianRobot
+        from tests.test_fixed_path import CartesianRobot
         robot = CartesianRobot()
         q = np.c_[np.arange(4, dtype=float)*.001, np.zeros(4)]
         cfg = Config(planning_mode='continuous', speed_mm_s=10.)
@@ -214,7 +209,7 @@ class ValidationTests(unittest.TestCase):
 
     def _write_plan(self, directory):
         from planning.motion_planning.fixed_path import build
-        from planning.test_sweep import SweepAuditTests
+        from tests.test_sweep import SweepAuditTests
         directory = Path(directory)
         SweepAuditTests().setup_reference(directory, Config(planning_mode='continuous', check_mode=GEOMETRY_ONLY))
         q = self.robot.home.copy()
@@ -255,6 +250,20 @@ class ValidationTests(unittest.TestCase):
 
 
 class ExecutionBoundaryTests(unittest.TestCase):
+    def test_self_collision_validation_stays_non_executable_before_scene_loading(self):
+        from planning.motion_planning.execution import load_verified
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            dump(directory/'planning_report.json', {
+                'planner': 'planning', 'check_mode': 'self_collision',
+                'status': 'self_collision_verified', 'collision_checking_enabled': True,
+                'execution_ready': False})
+            dump(directory/'request.json', {})
+            with patch('pipeline.simulation.create_simulation') as scene:
+                with self.assertRaisesRegex(ValueError, 'self_collision'):
+                    load_verified(directory)
+                scene.assert_not_called()
+
     def test_load_verified_refuses_a_geometry_only_plan_before_touching_the_scene(self):
         from planning.motion_planning.execution import load_verified
         with tempfile.TemporaryDirectory() as temporary:
@@ -280,15 +289,19 @@ class ExecutionBoundaryTests(unittest.TestCase):
 
 
 class StandaloneCliTests(unittest.TestCase):
-    def test_geometry_only_rejects_execute_and_plain_geometry_only(self):
+    def test_partial_planning_and_geometry_export_reject_execution_and_conflicts(self):
         from planning.__main__ import main
         for argv, message in ((['--check-mode', 'geometry_only', '--execute',
                                 '--out', 'unused'], 'never produces an executable plan'),
-                              (['--check-mode', 'geometry_only', '--geometry-only',
-                                '--out', 'unused'], 'cannot be combined')):
-            with self.subTest(argv=argv), self.assertRaises(SystemExit) as stopped:
+                              (['--check-mode', 'geometry_only', '--export-geometry-only',
+                                '--out', 'unused'], 'cannot be combined'),
+                              (['--export-geometry-only', '--execute', '--out', 'unused'],
+                               'Cannot execute geometry export output')):
+            with self.subTest(argv=argv), redirect_stderr(io.StringIO()) as errors, \
+                    self.assertRaises(SystemExit) as stopped:
                 main(argv)
             self.assertEqual(stopped.exception.code, 2)
+            self.assertIn(message, errors.getvalue())
 
     def test_geometry_only_is_passed_to_the_planner_and_returned_in_the_summary(self):
         from planning.__main__ import main

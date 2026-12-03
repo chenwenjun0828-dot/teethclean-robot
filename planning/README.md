@@ -1,9 +1,55 @@
 # Planning
 
+Planning 的回归测试统一位于根目录 `tests/`，运行方法见[测试说明](../tests/README.md)。
+
+已退役无生产调用的旧切线姿态函数、RRT 自由段搜索及 `planning.contracts.PlanningResult`。
+姿态构造使用 `pose_search.constraints`，执行交接使用现有报告、来源指纹和 `Trajectory`。
+区域规划只消费感知准备好的裁剪参考并记录一次尝试。命令直接使用功能模块，历史轨迹仍由加载边界校验。
+本轮精简与入口迁移见[结构精简方案](../docs/superpowers/specs/2026-12-02-planning-structure-simplification-design.md)。
+
+区域姿态规划与交互查看器统一使用以下三种模式，由 `--planning-mode` 选择：
+
+| 模式 | 参考系 | 角度修正 |
+| --- | --- | --- |
+| `simple` 区域固定（默认） | 整区代表性参考系 | 必要时三个角度分别在请求值 ±5° 内修正 |
+| `local_surface` 局部牙面 | 每个路径位置的当地牙面 | 必要时在当地参考系内分别 ±5° 修正，不累计 |
+| `continuous` 局部严格 | 每个路径位置的当地牙面 | 保持请求三角度，不自动调整；保留原插值容差 |
+
+额外的 `bounded_wrist` 策略及其三个专属参数已退役，新请求不再接受。
+旧 `bounded_wrist` 规划或含独立朝向参考的目录需要选择三种模式之一，在新目录重新规划；
+加载器会明确拒绝，不能只删除参数或修改报告为通过。旧 `fixed` 元数据仍可读取。
+关节转动限制、肘部姿态、进出场与碰撞验收继续保留，见[三模式收窄方案](../docs/superpowers/specs/2026-12-02-planning-three-pose-modes-design.md)。
+
+`--joint-span-limit-deg 180 --joint-travel-limit-deg 360` 显式要求每轴完整周期范围不超过 180°、累计转动严格小于 360°，包含进场与返程。源三次曲线和最终导出五次曲线均使用多项式导数根统计内部变向，不对角度取模。无此参数时兼容旧文件。关节绕转约束不提供完整避奇异或真机验证。相关回归：`python -m unittest tests.test_bounded_wrist -q`；历史设计见[小幅姿态与绕转约束](../docs/superpowers/specs/2026-12-01-bounded-orientation-no-winding-design.md)。
+
+显式 `--arm-posture elbow_up` 要求肩、肘、第一腕关节的 FK 位置满足：肘部沿反重力方向的高度大于肩和腕两者。默认 `any` 兼容历史数据。此约束用于起点、连续 IK、进出场边及最终源/导出实际插值，不能以逆解编号或关节符号代替，也不改变碰撞模式。报告 `motion_audit.arm_posture_audit` 保存最小高度和采样数；它不提供牙模避碰或硬件执行许可。相关回归：`python -m unittest tests.test_arm_posture tests.test_front_start -q`。方案见 [肘部朝上](../docs/superpowers/specs/2026-12-01-elbow-up-path-design.md)。
+
 Planning 只消费 perception 输出的 `PreparedRegion`。曲线拟合、逐牙分区、端点裁剪和牙间连续性保留属于
 `perception/regions/`，planning 不再拥有牙龈线重构实现。
 
+`continuous` 的 IK 候选保留默认 home 种子分支，并用前一层各候选作为种子补充限位内的等价关节周回表示；由现有机器人接口统一执行限位和 FK 检查，再由全路径图选择连续分支。相邻关节差值按实际角度计算，不取模，也不放宽阈值；完整模式仍检查碰撞，`geometry_only` 仍仅验证几何可达。见[周回表示修复方案](../docs/superpowers/specs/2026-11-30-continuous-ik-turn-representation-design.md)。
+
+区域规划默认 `--return-mode straight_tcp`，保持 TCP 直线进场和直线返程。
+显式指定 `--return-mode joint_home` 时，保持直线进场与原沿线，沿线结束后用停稳端点的关节五次曲线返回原始六关节角；返程 TCP 可以走弧线并发生较大旋转。
+两种方式均使用原速率限值，且不存在失败后自动切换。请求、报告和自由段参考记录所选策略，加载及导出审计分别验证 TCP 直线和关节返程，不能互换。
+`geometry_only` 仍不验证碰撞/动力学，不产生真机执行许可。方案见[返程策略](../docs/superpowers/specs/2026-12-01-complete-path-return-policy-design.md)，回归入口为 `python -m unittest tests.test_joint_return tests.test_straight_transfers -q`。
+
 ## 主入口
+
+`planning/tools/` 保留独立实验和浏览器回归工具，命令与依赖见[工具说明](tools/README.md)。
+
+独立自由空间 TCP 圆测试使用当前工具模型：半径 10 mm、基座 `base_link` XY 平面、姿态固定，从模型 home 出发一圈回到同一关节姿态，目标时长 20 s（约束要求更长时自动延长）。输出兼容现有通用执行器的明文 `trajectory.json`，并对最终 JSON 的五次插值进行圆度、碰撞、速率及 MuJoCo 动力学检查。此入口不连接真机；仿真通过不代表实物 TCP 已标定或真机圆度已验收。`--out` 必须为空目录。
+
+```powershell
+.\.venv\Scripts\python.exe -m planning.tools.circle_trajectory --out outputs/tcp_circle_20261117
+.\.venv\Scripts\python.exe -m unittest tests.test_circle_trajectory -q
+```
+
+交付的明文关节 JSON 可直接重放，不需要规划 outputs。可选 `--sample-points 200` 与通用控制脚本共用按时间采样实现，绿色是采样后重建路径、紫色是原路径；静态图可加 `--snapshot path.png`，离线误差报告可加 `--report path.json`。仅几何显示，不连接真机，也不推断 JSON 中缺失的牙模配准。
+
+```powershell
+.\.venv\Scripts\python.exe -m planning.visualization.json_replay --trajectory control/employment/2026_11_16/standoff_0mm/trajectory.json --sample-points 200
+```
 
 完整流程使用：
 
@@ -30,25 +76,25 @@ Planning 只消费 perception 输出的 `PreparedRegion`。曲线拟合、逐牙
 ```powershell
 $py = ".\\.venv\\Scripts\\python.exe"
 & $py -m planning `
-  --perception-session assets/perception/sessions/20261113_220209 `
+  --perception-session assets/perception/sessions/20261130_162655 `
   --jaw mandibular --region outer_front `
   --planning-mode continuous --check-mode geometry_only `
   --pose-spacing-mm 2 --out outputs/planning/wyh_outer_front
-& $py -m planning.view --plan outputs/planning/wyh_outer_front --paused
+& $py -m planning.visualization.view --plan outputs/planning/wyh_outer_front --paused
 ```
 
 变换方向是 `T_world_scan = T_world_ur_base @ T_ur_base_controller_base @
-T_controller_base_scan`；其中 `T_controller_base_scan` 会由
-`T_controller_base_wrist3 × T_wrist3_color_frame × T_color_frame_depth_optical ×
+T_controller_base_scan`；其中本批 `T_controller_base_scan` 会由
+`T_controller_base_wrist3 × T_wrist3_color_optical × T_color_optical_depth_optical ×
 T_depth_optical_scan` 重算并与发布矩阵校验。session 中的
 `points_controller_base_nominal_m.csv` 已经在 controller base 中，不能再次乘
 `T_controller_base_scan`。输出会记录适配版本、关节角、矩阵链和牙颌场景变换，并保留
 `robot_execution_allowed=false`。真机手眼 YAML 只作为来源记录，不被当作未经验证的
 `T_base_camera`。完整碰撞规划仍使用 `--check-mode full`，并应在新目录中重新验收。
 
-对于本次拍摄中镜头与洁治器大致同向的安装，可显式选择光学帧候选解释。
-该解释把归档手眼数值视为 `T_wrist3_color_optical`，使用 SDK 的
-`T_color_optical_depth_optical`，不再叠加 ROS stream/optical 轴转换：
+本批 `20261130_162655` 已按 optical 链发布，两颌均使用 `_rigid` 矩阵，
+直接读取 `T_wrist3_color_optical` 和 SDK 的 `T_color_optical_depth_optical`，
+不能再次叠加旧包的 ROS stream/optical 轴转换：
 
 ```text
 T_controller_base_scan_effective = T_controller_base_wrist3
@@ -61,25 +107,30 @@ T_controller_base_scan_effective = T_controller_base_wrist3
 $py = ".\.venv\Scripts\python.exe"
 & $py -m planning --params config/planning_session_optical_preview.json --dry-run
 & $py -m planning --params config/planning_session_optical_preview.json
-& $py -m planning.view --plan outputs/planning/session_optical_preview --paused --distance 1.2
+& $py -m planning.visualization.view --plan outputs/planning/session_20261130_optical_preview --paused --distance 1.2
 ```
 
 输出目录必须为空；重复导出时用 `--out outputs/planning/<新目录>`，查看时选择相同目录。
-新建 session 仿真/规划时默认使用 `color_optical`，无需再指定模式；
-需要原始发布解释时显式加 `--session-camera-frame declared`。JSON 中的显式模式仍可被 CLI 覆盖。
-已有输出的回放按保存的模式重建，无解释版本的旧输出仍使用 `declared`，不受新默认值影响。
-光学帧候选解释与照片空间关系更一致，
-但尚未独立核实现场 TF，不代表标定绝对精度已验证。
+session 仿真/规划统一使用 1130 发布格式的 `color_optical` 链。
+显式 `--session-camera-frame color_optical` 仍可使用；`declared`、旧 stream-frame 包、
+旧解释版本和无解释版本的回放均已退役，需用显式 optical 包在新目录重新导出。
+该链尚未独立核实现场 TF，不代表标定绝对精度已验证。
 
-程序首先验证原发布链及源文件指纹，再派生有效矩阵；base 点同步变换，法向和切向只旋转，
-口扫局部几何及六个拍摄关节角不变。有效矩阵同时用于牙模和规划 PreparedRegion。
-保存的 session 记录包含解释版本、原始与有效矩阵及依赖指纹；回放会按保存的解释重建并核对，
-不会自动把旧输出改为光学帧。切换解释后需在新目录重新规划。
-上下颌模型均可摆位；当前本机缺少上颌区域依赖的 `assets/regional_paths/maxillary/metadata.json`，
-因此以上示例使用下颌。光学帧候选继续保留 `robot_execution_allowed=false`。
+程序核对发布矩阵、SDK 原始光学外参及源文件指纹；同一矩阵用于双颌牙模和规划
+`PreparedRegion`，不会对发布的 base 点进行第二次光学转换。
+保存记录保留 optical 发布版本、链矩阵、来源指纹和拍摄关节；回放逐项核对，
+不自动给旧输出更换解释标签。
+上颌区域依赖已补齐，双颌 12 区均可加载；这不代表所有区域已完成规划验收。
+原 `20261113_220209` 仅供追溯。本批状态见
+[接入记录](../docs/integration/2026-11-30-recalibrated-teeth-simulation.md)，继续保留 `robot_execution_allowed=false`。
 
 独立 planning 适合复用保存的感知结果进行选角和模块开发。包含已验证参数的完整分步命令见
 [项目使用指南](../README.md#4-可视化选角与轨迹规划)；上面 15° 示例仅展示参数格式，不保证通过。
+
+仅导出感知几何使用 `--export-geometry-only`（JSON：`export_geometry_only`），在姿态搜索前停止。
+`--check-mode geometry_only` 则继续生成姿态、连续 IK 和带时序轨迹，只跳过碰撞和动力学验证。
+前者的旧名称 `--geometry-only` / JSON `geometry_only` 已移除；Python 调用改为
+`planning.pipeline.run(..., export_geometry_only=True)`。已保存报告的状态名称保持原样。
 
 ## 参数文件
 
@@ -91,12 +142,11 @@ $py = ".\.venv\Scripts\python.exe"
 & $py -m planning.visualization.pose_angles --params config/planning_pose_angles.json
 & $py -m planning --params config/planning_outer_front.json --dry-run
 & $py -m planning --params config/planning_outer_front.json
-& $py -m planning.view --params config/planning_view.json
-& $py -m planning.preview --params config/planning_preview.json
-& $py -m planning.sweep_preview --params config/planning_preview.json
-& $py -m planning.segment_map --params config/planning_segment_map.json
-& $py -m planning.retime --params config/planning_retime.json
-& $py -m planning.execute --params config/planning_execute.json
+& $py -m planning.visualization.view --params config/planning_view.json
+& $py -m planning.visualization.sweep_preview --params config/planning_preview.json
+& $py -m planning.visualization.sweep_preview --params config/planning_segment_map.json
+& $py -m planning.motion_planning.timing --params config/planning_retime.json
+& $py -m planning.motion_planning.execution --params config/planning_execute.json
 ```
 
 命令行优先于文件，例如 `--pose-angles-deg 35 -20 -141`、`--out outputs/planning/another_run`
@@ -124,13 +174,13 @@ $py = ".\.venv\Scripts\python.exe"
 ![交互式三角度姿态查看器](../docs/images/pose_angles.png)
 
 滑块选角不验证机器人可达性。指定 `--pose-angles-deg` 后，可用 `--check-mode geometry_only`
-生成仅用于可达性预览的轨迹，再通过 `planning.view --plan <目录> --paused` 检查实际姿态。
+生成仅用于可达性预览的轨迹，再通过 `planning.visualization.view --plan <目录> --paused` 检查实际姿态。
 选角完成后，在新目录以 `--check-mode full` 重新规划并验收，才可交给控制模块。
 空格暂停/继续，`N`/`P` 逐路点，`R` 返回起点。
 
 ![工具姿态回放](../docs/images/tool_pose.png)
 
-`python -m planning.preview --plan <目录>` 导出连续参考与 TCP 路径诊断：
+`python -m planning.visualization.sweep_preview --plan <目录>` 导出连续参考与 TCP 路径诊断：
 
 ![连续轨迹诊断](../docs/images/trajectory.png)
 
@@ -159,7 +209,7 @@ $py = ".\.venv\Scripts\python.exe"
 ```powershell
 & $py -m planning.visualization.pose_angles --params config/planning_pose_angles_local_surface.json
 & $py -m planning --params config/planning_local_surface.json --out outputs/planning/my_local_surface
-& $py -m planning.view --plan outputs/planning/my_local_surface --paused
+& $py -m planning.visualization.view --plan outputs/planning/my_local_surface --paused
 ```
 
 该配置使用下颌前牙、1.8 mm 离面距离和 20° 张口角，已通过完整仿真验收；
@@ -229,14 +279,28 @@ $py = ".\.venv\Scripts\python.exe"
 `transfer_reference.json` 保存两段端点、关节姿态和策略版本，并通过 request/report 的指纹校验。
 `transfer_audit` 检查最终时间插值的 FK、有限线段单调进度及方向误差，沿用位置 `0.1 mm`、
 方向 `1 度` 容差。这是有限采样验证；重计时保留自由段多项式几何，旧轨迹不自动转换。
-相关回归：`.\.venv\Scripts\python.exe -m unittest planning.test_straight_transfers -q`。
+相关回归：`.\.venv\Scripts\python.exe -m unittest tests.test_straight_transfers -q`。
 
 ## 代码边界
+
+显式 `--check-mode self_collision` 使用现有 MuJoCo 连杆/工具碰撞代理和掩码，
+检查 IK 节点、边、自由段及最终时间插值的自碰撞。状态为 `self_collision_verified`；
+牙面/环境 clearance 和动力学未验证，`execution_ready=false`。`geometry_only` 仍无碰撞查询，
+`full` 保持完整检查及执行门禁。
+
+`--start-mode front_center --start-offset-mm 100` 将起终点放在裁剪后 `outer_front`
+参考线弧长中点沿向外法向 100 mm，姿态取同一中点的原角度，独立于沿线 standoff。
+仅支持 `continuous` / `outer_front`，默认 `capture` 仍使用原采集关节。
+`motion_planning/start.py` 复用全路径 IK 图，要求同一候选起点能完成进场、沿线和指定返程；
+不自动切换路径策略。`start_reference.json` 单独记录世界米制位姿、弧度关节、采集关节及来源指纹，
+查看、重计时和导出重建并核验后恢复计划起点。采集 session 与标定不改写。
+
+回归入口：`.\.venv\Scripts\python.exe -m unittest tests.test_front_start -q`。
 
 - `pose_search/`：姿态构造、候选姿态和连续 IK 分支搜索。
 - `motion_planning/`：路径采样、初始进场、末端退出、关节样条、碰撞和动力学审计。
 - `infrastructure/`：机器人、网格、轨迹、变换和文件指纹基础设施。
-- `simple.py`：区域固定/局部牙面姿态策略及共享的 ±5° 修正搜索。
+- `pose_search/regional.py`：区域固定/局部牙面姿态策略及共享的 ±5° 修正搜索。
 - `pipeline.py`：消费 `PreparedRegion` 并生成 planning 输出。
 - `visualization/`：交互式角度滑块、已保存轨迹的回放和诊断图。
 

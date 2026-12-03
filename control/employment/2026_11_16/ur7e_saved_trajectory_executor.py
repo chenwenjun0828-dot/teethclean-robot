@@ -2,13 +2,11 @@
 # Generated from control.hardware; rebuild runtime changes in the project.
 # Requires Python 3, NumPy, ROS 1 and MoveIt. No trajectory data is embedded.
 # Defaults: manipulator / base_link / tool0; override through --help options.
-EXPECTED_TRAJECTORY_SHA256 = '3ce8cc1aeaeda72687c757c86b41138f8088da7f1b4d3ff656fc6587016e6d9f'
 ALLOW_RETIMING = True
-MOVEIT_SCRIPT_PATH = __file__
+# Select any compatible joint trajectory JSON with --trajectory.
 
 
-# --- trajectory_contract.py sha256=0d8a56bc3e757be7b2ed414e66b6f7280c9fed226fba0fa6165855a4433333ee ---
-import hashlib
+# --- trajectory_contract.py ---
 import json
 import math
 from pathlib import Path
@@ -33,12 +31,6 @@ def write_json(path, value):
                           encoding='utf-8')
 
 
-def sha256(path):
-    digest = hashlib.sha256()
-    with Path(path).open('rb') as stream:
-        for block in iter(lambda: stream.read(1024*1024), b''):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 
@@ -52,6 +44,10 @@ def quintic(q0, q1, v0, v1, a0, a1, dt):
     return np.stack((c0, c1, c2, 10*p-4*v+.5*a, -15*p+7*v-a, 6*p-3*v+.5*a))
 
 
+def evaluate(c, u, dt):
+    return (np.polynomial.polynomial.polyval(u, c),
+            np.polynomial.polynomial.polyval(u, np.arange(1, 6)[:, None]*c[1:])/dt,
+            np.polynomial.polynomial.polyval(u, (np.arange(2, 6)*np.arange(1, 5))[:, None]*c[2:])/dt**2)
 
 
 def bernstein_bounds(c, derivative, dt):
@@ -74,7 +70,7 @@ def bernstein_bounds(c, derivative, dt):
 
 
 
-# --- ros1_trajectory.py sha256=2bc2b80df9b33cf862c8723de4c34ae40e06191abc8f5925b31c92282a3116d8 ---
+# --- ros1_trajectory.py ---
 import threading
 import time
 
@@ -104,7 +100,7 @@ def fill_joint_trajectory(curve, message, point_factory, duration_factory):
 
 
 
-# --- standalone_keyboard.py sha256=dd67eb0abc67a92b95c943a11f58c6e321de10728aba844d1227762cfe442b54 ---
+# --- standalone_keyboard.py ---
 import os
 import sys
 import threading
@@ -215,7 +211,308 @@ class KeyboardControl:
         self.close()
 
 
-# --- moveit_runtime.py sha256=8031d6ee42fae9253bd89a6597302b3b3cba019e433ca7544b7d6e021ae9cec5 ---
+# --- moveit_alignment.py ---
+import copy
+import math
+import threading
+import time
+import xml.etree.ElementTree as ET
+
+import numpy as np
+
+
+
+ALIGNMENT_OPTIONS = dict(fk_service='/compute_fk', cartesian_service='/compute_cartesian_path',
+    planning_timeout_s=30., alignment_step_m=.001, alignment_step_deg=1.,
+    alignment_speed_m_s=.01, alignment_angular_speed_deg_s=5.,
+    alignment_velocity_scale=.1, alignment_acceleration_scale=.075)
+
+
+def alignment_pose(value):
+    value = np.asarray(value, float)
+    if value.shape != (7,) or not np.isfinite(value).all() or not np.isclose(np.linalg.norm(value[3:]), 1., atol=1e-6):
+        raise ValueError('Invalid FK pose (m, quaternion xyzw)')
+    return np.r_[value[:3], value[3:]/np.linalg.norm(value[3:])]
+
+
+def alignment_slerp(a, b, u):
+    a, b = np.asarray(a), np.asarray(b)
+    dot = float(a@b)
+    if dot < 0:
+        b, dot = -b, -dot
+    angle = math.acos(np.clip(dot, -1., 1.))
+    if angle < 1e-8:
+        result = (1-u)*a+u*b
+    else:
+        result = (math.sin((1-u)*angle)*a+math.sin(u*angle)*b)/math.sin(angle)
+    return result/np.linalg.norm(result)
+
+
+def alignment_angle(a, b):
+    # Chord form avoids acos precision loss near zero rotation.
+    distance = min(np.linalg.norm(a-b), np.linalg.norm(a+b))
+    return float(4*np.arcsin(np.clip(distance/2, 0., 1.)))
+
+
+def alignment_waypoints(start, end, options):
+    start, end = alignment_pose(start), alignment_pose(end)
+    distance = np.linalg.norm(end[:3]-start[:3])
+    angle = np.degrees(alignment_angle(start[3:], end[3:]))
+    count = max(1, math.ceil(distance/options['alignment_step_m']),
+                math.ceil(angle/options['alignment_step_deg']))
+    if count > 10000:
+        raise ValueError('Alignment exceeds 10000 Cartesian waypoints')
+    return [np.r_[(1-u)*start[:3]+u*end[:3], alignment_slerp(start[3:], end[3:], u)]
+            for u in np.linspace(0., 1., count+1)[1:]]
+
+
+def alignment_position_limits(urdf, names):
+    joints = {j.get('name'): j for j in ET.fromstring(urdf).findall('joint')}
+    result = []
+    for name in names:
+        joint = joints.get(name)
+        if joint is None or joint.get('type') not in ('revolute', 'continuous'):
+            raise ValueError('Missing rotational URDF joint: '+name)
+        if joint.get('type') == 'continuous':
+            result.append((-np.inf, np.inf))
+        else:
+            limit = joint.find('limit')
+            if limit is None:
+                raise ValueError('Missing URDF position limits: '+name)
+            low, high = float(limit.get('lower')), float(limit.get('upper'))
+            if not np.isfinite([low, high]).all() or low >= high:
+                raise ValueError('Invalid URDF position limits: '+name)
+            result.append((low, high))
+    return np.asarray(result).T
+
+
+def alignment_validate_joints(q, start, target, lower, upper, tolerance):
+    q = np.asarray(q, float)
+    if q.ndim != 2 or q.shape[1:] != (6,) or len(q) < 2 or not np.isfinite(q).all():
+        raise ValueError('Invalid Cartesian joint solution')
+    if np.max(abs(q[0]-start)) > 1e-6:
+        raise ValueError('Alignment planning start differs from observed joints')
+    if np.max(abs(q[-1]-target)) > tolerance:
+        raise ValueError('Alignment reached another IK branch, not JSON start joints')
+    if np.max(abs(np.diff(q, axis=0))) > .2:
+        raise ValueError('Alignment joint jump exceeds 0.2 rad')
+    if np.any(q < lower) or np.any(q > upper):
+        raise ValueError('Alignment joint position outside model limits')
+
+
+def alignment_geometry(curve, fk, start_pose, end_pose, lower, upper, check):
+    """Sample the actual quintic interpolant; this is not a continuous certificate."""
+    times, positions = [], []
+    for i, dt in enumerate(np.diff(curve.times)):
+        check()
+        c = quintic(curve.q[i], curve.q[i+1], curve.v[i], curve.v[i+1], curve.a[i], curve.a[i+1], dt)
+        lo, hi = bernstein_bounds(c, 0, dt)
+        if np.any(lo < lower-1e-9) or np.any(hi > upper+1e-9):
+            raise ValueError('Alignment interpolant exceeds joint position limits')
+        count = max(4, math.ceil(dt/.01))
+        if len(times)+count > 100000:
+            raise ValueError('Alignment audit exceeds 100000 samples')
+        for u in np.arange(count)/count:
+            q, _, _ = evaluate(c, u, dt)
+            times.append(float(curve.times[i]+u*dt))
+            positions.append(q)
+    times.append(curve.duration)
+    positions.append(curve.q[-1])
+    poses = []
+    for q in positions:
+        check()
+        poses.append(alignment_pose(fk(q)))
+    poses, times = np.asarray(poses), np.asarray(times)
+    start, end = alignment_pose(start_pose), alignment_pose(end_pose)
+    if (np.linalg.norm(poses[0, :3]-start[:3]) > .0001
+            or np.linalg.norm(poses[-1, :3]-end[:3]) > .0001
+            or alignment_angle(poses[0, 3:], start[3:]) > np.radians(.1)
+            or alignment_angle(poses[-1, 3:], end[3:]) > np.radians(.1)):
+        raise ValueError('Alignment timed FK endpoints differ from requested poses')
+    delta = end[:3]-start[:3]
+    length2 = float(delta@delta)
+    angle = alignment_angle(start[3:], end[3:])
+    errors, orientation_errors, progress = [], [], []
+    for pose in poses:
+        if length2 > 1e-16:
+            u = float((pose[:3]-start[:3])@delta/length2)
+        elif angle > 1e-8:
+            u = alignment_angle(start[3:], pose[3:])/angle
+        else:
+            u = 0.
+        progress.append(u)
+        u = np.clip(u, 0., 1.)
+        errors.append(np.linalg.norm(pose[:3]-(start[:3]+u*delta)))
+        orientation_errors.append(alignment_angle(pose[3:], alignment_slerp(start[3:], end[3:], u)))
+    if max(errors) > .0001 or max(orientation_errors) > np.radians(.1):
+        raise ValueError('Alignment timed FK deviates from Cartesian line/orientation')
+    if np.any(np.diff(progress) < -1e-5):
+        raise ValueError('Alignment timed path reverses progress')
+    gaps = np.diff(times)
+    speed = float(np.max(np.linalg.norm(np.diff(poses[:, :3], axis=0), axis=1)/gaps))
+    angular = max(alignment_angle(a[3:], b[3:])/dt for a, b, dt in zip(poses[:-1], poses[1:], gaps))
+    return dict(samples=len(times), max_line_error_m=float(max(errors)),
+        max_orientation_error_deg=float(np.degrees(max(orientation_errors))),
+        sampled_max_speed_m_s=speed, sampled_max_angular_speed_deg_s=float(np.degrees(angular)),
+        max_sample_gap_s=float(max(gaps)), scope='sampled timed FK, not continuous collision/dynamics validation')
+
+
+class MoveItAlignmentPlanner:
+    """Service calls and retiming only. This object cannot send motion goals."""
+    def __init__(self, backend, curve_factory):
+        from geometry_msgs.msg import Pose
+        from moveit_msgs.srv import GetPositionFK, GetPositionFKRequest, GetCartesianPath, GetCartesianPathRequest
+        self.backend, self.group, self.rospy = backend, backend.group, backend.rospy
+        self.options, self.names = backend.options, backend.curve.names
+        self.curve_factory = curve_factory
+        self.Pose, self.FKRequest, self.CartesianRequest = Pose, GetPositionFKRequest, GetCartesianPathRequest
+        self.services = ((self.options['fk_service'], GetPositionFK),
+                         (self.options['cartesian_service'], GetCartesianPath))
+
+    def plan(self, start, target, cancel):
+        deadline = time.monotonic()+self.options['planning_timeout_s']
+
+        def check():
+            if cancel.is_set():
+                raise RuntimeError('alignment_planning_cancelled')
+            if time.monotonic() > deadline:
+                raise RuntimeError('alignment_planning_timeout')
+
+        for name, _ in self.services:
+            check()
+            self.rospy.wait_for_service(name, timeout=min(self.options['connect_timeout_s'],
+                max(.001, deadline-time.monotonic())))
+        fk_service = self.rospy.ServiceProxy(*self.services[0], persistent=True)
+        cartesian_service = self.rospy.ServiceProxy(*self.services[1])
+        try:
+            check()
+            state = self.group.get_current_state()
+            if len(set(state.joint_state.name)) != len(state.joint_state.name):
+                raise ValueError('Duplicate planning state joint names')
+            order = [state.joint_state.name.index(n) for n in self.names]
+
+            def joint_state(q):
+                result = copy.deepcopy(state)
+                result.joint_state.position = list(result.joint_state.position)
+                for index, value in zip(order, q):
+                    result.joint_state.position[index] = float(value)
+                result.joint_state.velocity = []
+                result.joint_state.effort = []
+                return result
+
+            def fk(q):
+                check()
+                request = self.FKRequest()
+                request.header.frame_id = self.options['base_frame']
+                request.fk_link_names = [self.options['tip_frame']]
+                request.robot_state = joint_state(q)
+                response = fk_service(request)
+                check()
+                if (response.error_code.val != 1 or response.fk_link_names != request.fk_link_names
+                        or len(response.pose_stamped) != 1
+                        or response.pose_stamped[0].header.frame_id != self.options['base_frame']):
+                    raise ValueError('Invalid alignment FK response/frame')
+                p = response.pose_stamped[0].pose
+                return alignment_pose([p.position.x, p.position.y, p.position.z,
+                    p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w])
+
+            start_pose, end_pose = fk(start), fk(target)
+            request = self.CartesianRequest()
+            request.header.frame_id = self.options['base_frame']
+            request.start_state = joint_state(start)
+            request.group_name, request.link_name = self.options['group'], self.options['tip_frame']
+            request.max_step, request.avoid_collisions = self.options['alignment_step_m'], True
+            if hasattr(request, 'jump_threshold'):
+                request.jump_threshold = 2.
+            if hasattr(request, 'revolute_jump_threshold'):
+                request.revolute_jump_threshold = .2
+            for value in alignment_waypoints(start_pose, end_pose, self.options):
+                pose = self.Pose()
+                pose.position.x, pose.position.y, pose.position.z = value[:3]
+                pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w = value[3:]
+                request.waypoints.append(pose)
+            check()
+            response = cartesian_service(request)
+            check()
+            if (response.error_code.val != 1 or not np.isfinite(response.fraction)
+                    or abs(response.fraction-1.) > 1e-9):
+                raise ValueError('Incomplete Cartesian alignment: fraction='+str(response.fraction))
+            lower, upper = alignment_position_limits(self.rospy.get_param(self.options['robot_description']), self.names)
+
+            def ordered_points(trajectory):
+                message = trajectory.joint_trajectory
+                if len(message.joint_names) != 6 or set(message.joint_names) != set(self.names):
+                    raise ValueError('Alignment trajectory joint names do not match JSON')
+                indices = [message.joint_names.index(n) for n in self.names]
+                if any(len(p.positions) != 6 for p in message.points):
+                    raise ValueError('Invalid Cartesian joint position vector')
+                q = np.asarray([[p.positions[j] for j in indices] for p in message.points])
+                alignment_validate_joints(q, start, target, lower, upper, self.options['start_tolerance_rad'])
+                return message, indices
+
+            ordered_points(response.solution)
+            timed = self.group.retime_trajectory(request.start_state, response.solution,
+                velocity_scaling_factor=self.options['alignment_velocity_scale'],
+                acceleration_scaling_factor=self.options['alignment_acceleration_scale'],
+                algorithm='iterative_time_parameterization')
+            check()
+            message, indices = ordered_points(timed)
+            payload = dict(joint_names=list(self.names), points=[])
+            for p in message.points:
+                if (len(p.velocities) != 6 or len(p.accelerations) != 6
+                        or not np.isfinite(list(p.velocities)+list(p.accelerations)).all()):
+                    raise ValueError('Retimed alignment lacks joint derivatives')
+                payload['points'].append(dict(positions=[p.positions[j] for j in indices],
+                    velocities=[p.velocities[j] for j in indices],
+                    accelerations=[p.accelerations[j] for j in indices], time_from_start=p.time_from_start.to_sec()))
+            # Rest-to-rest boundary conditions are re-audited on the actual quintic.
+            for p in (payload['points'][0], payload['points'][-1]):
+                p.update(velocities=[0.]*6, accelerations=[0.]*6)
+            curve = self.curve_factory(payload)
+            for _ in range(3):
+                check()
+                geometry = alignment_geometry(curve, fk, start_pose, end_pose, lower, upper, check)
+                scale = max(1.,
+                    geometry['sampled_max_speed_m_s']/self.options['alignment_speed_m_s'],
+                    geometry['sampled_max_angular_speed_deg_s']/self.options['alignment_angular_speed_deg_s'])
+                if scale <= 1.+1e-8:
+                    check()
+                    return curve, dict(status='planned', fraction=float(response.fraction),
+                        duration_s=curve.duration, start_joints_rad=list(start), target_joints_rad=list(target),
+                        start_pose=start_pose.tolist(), target_pose=end_pose.tolist(),
+                        base_frame=self.options['base_frame'], tip_frame=self.options['tip_frame'],
+                        collision_check_requested=True,
+                        rate_audit=dict(status='delegated_to_moveit',
+                            algorithm='iterative_time_parameterization',
+                            velocity_scaling_factor=self.options['alignment_velocity_scale'],
+                            acceleration_scaling_factor=self.options['alignment_acceleration_scale'],
+                            independent_joint_rate_audit=False),
+                        geometry_audit=geometry)
+                curve = curve.retimed(1./(scale*1.01))
+            raise ValueError('Alignment retiming did not converge')
+        finally:
+            for service in (fk_service, cartesian_service):
+                service.close()
+
+
+def alignment_worker(plan):
+    """Cancellation discards a read-only result; only the main loop can send goals."""
+    cancel, done, result = threading.Event(), threading.Event(), {}
+
+    def run():
+        try:
+            result['value'] = plan(cancel)
+        except BaseException as error:
+            result['error'] = error
+        finally:
+            done.set()
+
+    thread = threading.Thread(target=run, daemon=True, name='moveit_alignment_planner')
+    thread.start()
+    return cancel, done, result
+
+
+# --- moveit_runtime.py ---
 import argparse
 import copy
 from contextlib import nullcontext
@@ -233,7 +530,8 @@ MOVEIT_OPTIONS = dict(group='manipulator', base_frame='base_link', tip_frame='to
     joint_states='/joint_states', execute_action='/execute_trajectory',
     robot_description='robot_description', joint_limits_param='robot_description_planning/joint_limits',
     start_tolerance_rad=.01, stopped_rad_s=.01, state_timeout_s=1., stop_timeout_s=5.,
-    settle_s=.2, poll_s=.02, joint_velocity_limits=None, joint_acceleration_limits=None)
+    settle_s=.2, poll_s=.02, connect_timeout_s=10., auto_start=True,
+    joint_velocity_limits=None, joint_acceleration_limits=None, **ALIGNMENT_OPTIONS)
 MOVEIT_POINT_FIELDS = {'positions', 'velocities', 'accelerations', 'time_from_start'}
 MOVEIT_TERMINAL_STATES = (2, 3, 4, 5, 8, 9)
 
@@ -264,6 +562,31 @@ class MoveItPoints:
                 or not np.allclose(self.a[[0, -1]], 0, atol=1e-8)):
             raise ValueError('Invalid points, nanosecond clock or stopped endpoints')
         self.duration = float(self.times[-1])
+
+    def sample(self, time_s):
+        if not np.isfinite(time_s) or not 0 <= time_s <= self.duration:
+            raise ValueError('Sample time must be within the trajectory duration')
+        i = int(np.clip(np.searchsorted(self.times, time_s, side='right')-1, 0, len(self.times)-2))
+        dt = self.times[i+1]-self.times[i]
+        c = quintic(self.q[i], self.q[i+1], self.v[i], self.v[i+1], self.a[i], self.a[i+1], dt)
+        return evaluate(c, (time_s-self.times[i])/dt, dt)
+
+    def resampled(self, count):
+        if count is None:
+            return self
+        if isinstance(count, bool) or not isinstance(count, int) or count < 2:
+            raise ValueError('sample_points must be an integer of at least 2')
+        if count-1 > round(self.duration*1e9):
+            raise ValueError('sample_points exceeds the nanosecond clock resolution')
+        times = np.rint(np.linspace(0., self.duration, count)*1e9)/1e9
+        points = []
+        for t in times[1:-1]:
+            q, v, a = self.sample(float(t))
+            points.append(dict(positions=q.tolist(), velocities=v.tolist(),
+                               accelerations=a.tolist(), time_from_start=float(t)))
+        return MoveItPoints(dict(joint_names=list(self.names), points=[
+            copy.deepcopy(self.record['points'][0]), *points,
+            copy.deepcopy(self.record['points'][-1])]))
 
     def retimed(self, factor):
         if isinstance(factor, bool) or not np.isfinite(factor) or factor <= 0:
@@ -360,20 +683,21 @@ class MoveItBackend:
         self.state, self.received, self.sequence = None, None, 0
         self.error, self.sent = None, False
         self.curve, self.options = curve, options
+        self.main_sent, self.alignment_sent, self.alignment_curve = False, False, None
         moveit_commander.roscpp_initialize([])
         if not rospy.core.is_initialized():
             rospy.init_node('saved_trajectory_moveit', anonymous=True, disable_signals=True)
         if rospy.get_param('/use_sim_time', False):
             raise ValueError('Real execution requires /use_sim_time=false')
         self.group = moveit_commander.MoveGroupCommander(options['group'],
-            robot_description=options['robot_description'], wait_for_servers=options['state_timeout_s'])
+            robot_description=options['robot_description'], wait_for_servers=options['connect_timeout_s'])
         self.group.set_end_effector_link(options['tip_frame'])
         self.group.set_pose_reference_frame(options['base_frame'])
         self.names = list(self.group.get_active_joints())
         if len(self.names) != 6 or set(self.names) != set(curve.names):
             raise ValueError('MoveIt group does not match trajectory joints')
         self.client = actionlib.SimpleActionClient(options['execute_action'], ExecuteTrajectoryAction)
-        if not self.client.wait_for_server(rospy.Duration(options['state_timeout_s'])) or not callable(self.group.stop):
+        if not self.client.wait_for_server(rospy.Duration(options['connect_timeout_s'])) or not callable(self.group.stop):
             raise ValueError('MoveIt execution/cancellation interface unavailable')
         self.goal = ExecuteTrajectoryGoal()
         fill_joint_trajectory(curve, self.goal.trajectory.joint_trajectory, JointTrajectoryPoint, rospy.Duration)
@@ -411,11 +735,28 @@ class MoveItBackend:
         return state
 
     def send(self, curve):
-        if curve is not self.curve or self.sent:
+        if curve is not self.curve or self.main_sent:
             raise ValueError('Only the checked trajectory may be sent once')
-        self.sent = True
+        self.sent, self.main_sent = True, True
         # MoveGroupCommander.execute uses this same ExecuteTrajectory action.
         self.client.send_goal(self.goal)
+
+    def plan_alignment(self, start, target, cancel):
+        planner = MoveItAlignmentPlanner(self, MoveItPoints)
+        curve, audit = planner.plan(start, target, cancel)
+        if not cancel.is_set():
+            self.alignment_curve = curve
+        return curve, audit
+
+    def send_alignment(self, curve):
+        if curve is not self.alignment_curve or self.alignment_sent or self.main_sent:
+            raise ValueError('Only one checked alignment may be sent before the main trajectory')
+        from moveit_msgs.msg import ExecuteTrajectoryGoal
+        from trajectory_msgs.msg import JointTrajectoryPoint
+        goal = ExecuteTrajectoryGoal()
+        fill_joint_trajectory(curve, goal.trajectory.joint_trajectory, JointTrajectoryPoint, self.rospy.Duration)
+        self.sent, self.alignment_sent = True, True
+        self.client.send_goal(goal)
 
     def stop(self):
         errors = []
@@ -486,8 +827,8 @@ class MoveItOperatorStop(RuntimeError):
     pass
 
 
-def moveit_operation(command, trajectory, output=None, *, speed_factor=1., operator=None,
-                     options=None, expected_sha256=None, allow_retiming=None, backend_factory=None,
+def moveit_operation(command, trajectory, output=None, *, speed_factor=1., sample_points=None, operator=None,
+                     options=None, allow_retiming=None, backend_factory=None,
                      now=time.monotonic, sleep=time.sleep):
     if command not in ('inspect', 'check', 'execute') or (operator is not None and command != 'execute'):
         raise ValueError('Invalid operation or keyboard mode')
@@ -496,31 +837,37 @@ def moveit_operation(command, trajectory, output=None, *, speed_factor=1., opera
         if isinstance(MOVEIT_OPTIONS[key], float):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value) or value <= 0:
                 raise ValueError('Expected finite positive '+key)
+        if isinstance(MOVEIT_OPTIONS[key], bool) and not isinstance(value, bool):
+            raise ValueError('Expected boolean '+key)
+    if opts['alignment_velocity_scale'] > 1 or opts['alignment_acceleration_scale'] > 1:
+        raise ValueError('Alignment planning scales must not exceed 1')
     path = Path(trajectory).resolve()
-    digest = sha256(path)
-    expected = expected_sha256 if expected_sha256 is not None else globals().get('EXPECTED_TRAJECTORY_SHA256')
-    if not expected or digest != expected:
-        raise ValueError('Trajectory does not match this script SHA256')
-    original = MoveItPoints(json.loads(path.read_bytes().decode('utf-8'), object_pairs_hook=unique_json_object))
-    curve = original.retimed(speed_factor)
+    original_bytes = path.read_bytes()
+    original = MoveItPoints(json.loads(original_bytes.decode('utf-8'), object_pairs_hook=unique_json_object))
+    curve = original.resampled(sample_points).retimed(speed_factor)
     retiming = allow_retiming if allow_retiming is not None else globals().get('ALLOW_RETIMING', False)
     if speed_factor != 1. and not retiming:
         raise ValueError('Full-policy retiming requires a new audit/export')
-    script_path = globals().get('MOVEIT_SCRIPT_PATH')
-    script_digest = sha256(script_path) if script_path else None
-
+    if sample_points is not None and not retiming:
+        raise ValueError('Full-policy resampling requires a new audit/export')
     def unchanged():
-        if sha256(path) != digest or (script_path and sha256(script_path) != script_digest):
-            raise ValueError('input_or_script_changed_before_send')
+        if path.read_bytes() != original_bytes:
+            raise ValueError('trajectory_changed_before_send')
 
     unchanged()
     report = dict(status='blocked', backend='moveit', points=len(curve.times), joint_names=curve.names,
-        trajectory_sha256=digest, original_duration_s=original.duration, commanded_duration_s=curve.duration,
+        trajectory_file=str(path), original_points=len(original.times),
+        sampling=dict(mode='uniform_time' if sample_points is not None else 'original',
+                      requested_points=sample_points, endpoint_inclusive=True,
+                      original_interpolation_audit_applies=sample_points is None),
+        original_duration_s=original.duration, commanded_duration_s=curve.duration,
         speed_factor=speed_factor, motion_sent=False, motion_send_attempted=False, blockers=[],
         collision_dynamics_verified=False, hardware_validated=False, keyboard_control=operator is not None,
-        source_validation='original_bundle_verified_at_build_time',
-        runtime_validation='plain_json_sha256_and_joint_state',
-        monitoring='joint_state_and_moveit_action_only')
+        source_validation='not_checked_by_generic_executor',
+        runtime_validation='plain_json_schema_and_joint_state',
+        monitoring='joint_state_and_moveit_action_only', auto_start=opts['auto_start'],
+        alignment=dict(status='not_needed', motion_send_attempted=False, motion_sent=False),
+        main_motion_send_attempted=False, main_motion_sent=False)
     audit = curve.speed_audit(effective_moveit_limits(opts)) if speed_factor > 1 else None
     if command == 'inspect':
         if audit and not audit['passed']:
@@ -531,7 +878,7 @@ def moveit_operation(command, trajectory, output=None, *, speed_factor=1., opera
         raise ValueError('check/execute requires --out')
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
-    backend, attempted = None, False
+    backend, attempted, planning_cancel = None, False, None
 
     def check_operator():
         reason = operator.stop_reason() if operator is not None else None
@@ -545,6 +892,55 @@ def moveit_operation(command, trajectory, output=None, *, speed_factor=1., opera
             clean = {k: None if isinstance(v, float) and not np.isfinite(v) else v for k, v in state.items()}
             log.write(json.dumps(dict(stage=stage, **clean), allow_nan=False)+'\n')
             return state
+
+        def stationary(state, target=None):
+            fault = moveit_state_fault(state, opts, target)
+            if fault is None and np.max(np.abs(state['dq'])) > opts['stopped_rad_s']:
+                fault = 'robot_not_stopped'
+            return fault
+
+        def run_goal(motion, stage, send, target):
+            nonlocal attempted
+            unchanged()
+            state = snapshot('before_'+stage)
+            fault = stationary(state, motion.q[0])
+            if fault:
+                raise RuntimeError(fault)
+            check_operator()
+            unchanged()
+            check_operator()
+            attempted = True
+            report.update(motion_sent=True if report['motion_sent'] is True else None,
+                          motion_send_attempted=True, stage=stage)
+            record = report['alignment'] if stage == 'alignment' else report
+            prefix = '' if stage == 'alignment' else 'main_'
+            record[prefix+'motion_send_attempted'] = True
+            record[prefix+'motion_sent'] = None
+            send(motion)
+            record[prefix+'motion_sent'] = True
+            report['motion_sent'] = True
+            stable, first_stamp = None, None
+            while True:
+                check_operator()
+                state = snapshot(stage)
+                check_operator()
+                fault = moveit_state_fault(state, opts)
+                if fault:
+                    raise RuntimeError(fault)
+                status = state.get('action_state')
+                if status in MOVEIT_TERMINAL_STATES:
+                    if status != 3 or state.get('result_code') != 1:
+                        raise RuntimeError(stage+'_moveit_execution_failed: '+str(status))
+                    fault = stationary(state, target)
+                    if fault:
+                        raise RuntimeError(stage+'_final_'+fault)
+                    if stable is None:
+                        stable, first_stamp = now(), state.get('stamp', 0.)
+                    if now()-stable >= opts['settle_s'] and state.get('stamp', 0.) > first_stamp:
+                        return
+                elif status not in (0, 1, 6, 7):
+                    raise RuntimeError('invalid_moveit_action_state')
+                sleep(opts['poll_s'])
         try:
             check_operator()
             if audit and any(not b.startswith('missing_joint_') for b in audit['blockers']):
@@ -565,11 +961,20 @@ def moveit_operation(command, trajectory, output=None, *, speed_factor=1., opera
             while True:
                 check_operator()
                 state = snapshot('preflight')
-                fault = moveit_state_fault(state, opts, curve.q[0])
+                accept_alignment = command == 'execute' and opts['auto_start']
+                fault = stationary(state, None if accept_alignment else curve.q[0])
                 if fault is None:
                     stable = now() if stable is None else stable
                     if now()-stable >= opts['settle_s']:
                         break
+                elif fault == 'joint_position_mismatch' and command == 'check' and opts['auto_start']:
+                    fault = stationary(state)
+                    if fault is None:
+                        report.update(status='alignment_required', blockers=['joint_position_mismatch'],
+                            start_joint_error_rad=(np.asarray(state['q'])-curve.q[0]).tolist())
+                        report['alignment']['status'] = 'required_not_planned'
+                        return report
+                    raise RuntimeError(fault)
                 elif fault != 'stale_joint_state':
                     raise RuntimeError(fault)
                 else:
@@ -580,12 +985,17 @@ def moveit_operation(command, trajectory, output=None, *, speed_factor=1., opera
             if command == 'check':
                 report['status'] = 'read_only_checked'
                 return report
+            observed_start = np.asarray(state['q']).copy()
+            error = float(np.max(abs(observed_start-curve.q[0])))
+            report['start_joint_error_rad'] = (observed_start-curve.q[0]).tolist()
+            print('Start alignment: '+('required' if error > opts['start_tolerance_rad'] else 'not needed')+
+                  '; max joint error = '+format(error, '.6g')+' rad', flush=True)
             if operator is not None:
                 operator.arm()
                 wait_start = now()
                 while True:
                     check_operator()
-                    fault = moveit_state_fault(snapshot('waiting_start'), opts, curve.q[0])
+                    fault = stationary(snapshot('waiting_start'), observed_start)
                     if fault:
                         raise RuntimeError(fault)
                     if operator.start_requested():
@@ -593,38 +1003,42 @@ def moveit_operation(command, trajectory, output=None, *, speed_factor=1., opera
                     sleep(opts['poll_s'])
                 report['operator_wait_s'] = now()-wait_start
             unchanged()
-            fault = moveit_state_fault(snapshot('before_send'), opts, curve.q[0])
+            state = snapshot('after_start')
+            fault = stationary(state, observed_start)
             if fault:
                 raise RuntimeError(fault)
             check_operator()
-            unchanged()
-            attempted = True
-            report.update(motion_sent=None, motion_send_attempted=True)
-            backend.send(curve)
-            report['motion_sent'] = True
-            stable, first_stamp = None, None
-            while True:
-                check_operator()
-                state = snapshot('executing')
-                check_operator()
-                fault = moveit_state_fault(state, opts)
-                if fault:
-                    raise RuntimeError(fault)
-                status = state.get('action_state')
-                if status in MOVEIT_TERMINAL_STATES:
-                    if status != 3 or state.get('result_code') != 1:
-                        raise RuntimeError('moveit_execution_failed: '+str(status))
-                    fault = moveit_state_fault(state, opts, curve.q[-1])
+            observed_start = np.asarray(state['q']).copy()
+            if np.max(abs(observed_start-curve.q[0])) > opts['start_tolerance_rad']:
+                if not opts['auto_start']:
+                    raise RuntimeError('joint_position_mismatch')
+                report['alignment']['status'] = 'planning'
+                report['stage'] = 'alignment_planning'
+                planning_cancel, done, result = alignment_worker(
+                    lambda cancel: backend.plan_alignment(observed_start, curve.q[0].copy(), cancel))
+                began = now()
+                while not done.is_set():
+                    check_operator()
+                    fault = stationary(snapshot('alignment_planning'), observed_start)
                     if fault:
-                        raise RuntimeError('final_'+fault)
-                    if stable is None:
-                        stable, first_stamp = now(), state.get('stamp', 0.)
-                    if now()-stable >= opts['settle_s'] and state.get('stamp', 0.) > first_stamp:
-                        report['status'] = 'completed'
-                        return report
-                elif status not in (0, 1, 6, 7):
-                    raise RuntimeError('invalid_moveit_action_state')
-                sleep(opts['poll_s'])
+                        raise RuntimeError(fault)
+                    if now()-began > opts['planning_timeout_s']:
+                        raise RuntimeError('alignment_planning_timeout')
+                    sleep(opts['poll_s'])
+                check_operator()
+                if 'error' in result:
+                    raise RuntimeError('alignment_planning_failed: '+str(result['error']))
+                alignment, detail = result['value']
+                if (alignment.names != curve.names or np.max(abs(alignment.q[0]-observed_start)) > 1e-6
+                        or np.max(abs(alignment.q[-1]-curve.q[0])) > opts['start_tolerance_rad']):
+                    raise ValueError('Alignment endpoints/names do not match the checked request')
+                report['alignment'].update(detail)
+                report['alignment']['status'] = 'planned'
+                run_goal(alignment, 'alignment', backend.send_alignment, curve.q[0])
+                report['alignment']['status'] = 'completed'
+            run_goal(curve, 'main', backend.send, curve.q[-1])
+            report.update(status='completed', stage='completed')
+            return report
         except MoveItOperatorStop as error:
             report['operator_stop_reason'] = str(error)
             report['status'] = ('operator_stopped' if attempted else 'cancelled_before_start') if str(error) == 'operator_space' else 'fault_latched'
@@ -633,6 +1047,8 @@ def moveit_operation(command, trajectory, output=None, *, speed_factor=1., opera
         except (Exception, KeyboardInterrupt) as error:
             report.update(status='fault_latched', fault=str(error) or type(error).__name__)
         finally:
+            if planning_cancel is not None:
+                planning_cancel.set()
             if attempted and report['status'] != 'completed':
                 try:
                     report['stop'] = moveit_confirm_stop(backend, opts, now, sleep, log)
@@ -640,6 +1056,10 @@ def moveit_operation(command, trajectory, output=None, *, speed_factor=1., opera
                     report['stop'] = dict(confirmed=False, errors=[str(error) or type(error).__name__])
                 if not report['stop']['confirmed']:
                     report.update(status='fault_latched', stop_fault='stop_not_confirmed')
+            if report['alignment']['status'] in ('planning', 'planned'):
+                report['alignment']['status'] = report['status']
+                if report.get('fault'):
+                    report['alignment']['fault'] = report['fault']
             if backend is not None:
                 try:
                     backend.close()
@@ -653,11 +1073,25 @@ def moveit_main(argv=None):
     parser = argparse.ArgumentParser(description='Standalone ROS 1 MoveIt joint trajectory replay')
     commands = parser.add_subparsers(dest='command', required=True)
     for name in ('inspect', 'check', 'execute'):
-        command = commands.add_parser(name)
+        command = commands.add_parser(name, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
         command.add_argument('--trajectory', required=True)
         command.add_argument('--speed-factor', type=float, default=1.)
+        command.add_argument('--sample-points', type=int,
+            help='Uniform time samples including endpoints; omitted: use every original point')
         for key, default in MOVEIT_OPTIONS.items():
-            command.add_argument('--'+key.replace('_', '-'), default=default,
+            if isinstance(default, bool):
+                command.add_argument('--'+key.replace('_', '-'), dest=key,
+                    action='store_true', default=default,
+                    help='Plan Cartesian alignment before the main curve if start joints differ')
+                command.add_argument('--no-'+key.replace('_', '-'), dest=key, action='store_false',
+                    help='Refuse execution unless already at the JSON start')
+                continue
+            descriptions = dict(connect_timeout_s='Connection wait, independent of state freshness (s)',
+                state_timeout_s='Maximum accepted joint-state age (s)',
+                planning_timeout_s='Maximum read-only Cartesian planning/audit wait (s)',
+                alignment_speed_m_s='Sampled tip translation speed limit for alignment (m/s)',
+                alignment_angular_speed_deg_s='Sampled tip angular speed limit for alignment (deg/s)')
+            command.add_argument('--'+key.replace('_', '-'), default=default, help=descriptions.get(key),
                 **({'nargs': 6, 'type': float} if key.endswith('_limits')
                    else {'type': float} if isinstance(default, float) else {}))
         if name != 'inspect':
@@ -669,7 +1103,7 @@ def moveit_main(argv=None):
         context = KeyboardControl() if getattr(args, 'keyboard', False) else nullcontext(None)
         with context as operator:
             result = moveit_operation(args.command, args.trajectory, getattr(args, 'out', None),
-                speed_factor=args.speed_factor, operator=operator,
+                speed_factor=args.speed_factor, sample_points=args.sample_points, operator=operator,
                 options={k: getattr(args, k) for k in MOVEIT_OPTIONS})
         print(json.dumps(result, indent=2, allow_nan=False))
         return 0 if result['status'] in ('offline_checks_passed', 'read_only_checked', 'completed',

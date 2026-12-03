@@ -7,7 +7,24 @@ from perception.regions.continuous import SweepPath
 from ..config import Config, SweepOptions, continuous_path_kind, BOUNDED_PLANNING_MODES
 
 
+def validate_pose_artifacts(directory, *records):
+    """Reject retired policies/references without reinterpreting saved motion."""
+    if directory is not None:
+        directory = Path(directory)
+        request_file = directory/'request.json'
+        if request_file.is_file():
+            records = (*records, json.loads(request_file.read_text(encoding='utf-8')))
+    for record in records:
+        Config.from_saved(record.get('config', {}))
+        if (record.get('orientation_policy', 'fixed') != 'fixed'
+                or 'orientation_reference_file' in record):
+            raise ValueError('Additional orientation reference is retired; select simple, local_surface or continuous and replan')
+    if directory is not None and (directory/'orientation_reference.json').exists():
+        raise ValueError('Additional orientation reference is retired; select simple, local_surface or continuous and replan')
+
+
 def load_sweep_reference(directory, report):
+    validate_pose_artifacts(directory, report)
     file = Path(directory)/'sweep_reference.json'
     if fingerprint(file)['sha256'] != report.get('sweep_reference_file', {}).get('sha256'):
         raise ValueError('Continuous sweep reference changed since planning; replan')
@@ -31,7 +48,7 @@ def load_sweep_reference(directory, report):
         raise ValueError('Continuous reference/report fixed roll changed; replan')
     config = Config.from_saved(report['config'])
     if config.planning_mode in BOUNDED_PLANNING_MODES:
-        from ..simple import SimplePath, LocalSurfacePath
+        from ..pose_search.regional import SimplePath, LocalSurfacePath
         path_type = LocalSurfacePath if config.planning_mode == 'local_surface' else SimplePath
         path = path_type(record, config)
     else:
@@ -50,11 +67,11 @@ def validate_planning_mode(report, path):
             or path.record.get('planning_mode', 'continuous') != mode):
         raise ValueError('Planning mode differs from the saved reference/configuration; replan')
     if mode == 'simple':
-        from ..simple import SimplePath
+        from ..pose_search.regional import SimplePath
         if not isinstance(path, SimplePath):
             raise ValueError('Simple planning requires its saved regional orientation reference')
     elif mode == 'local_surface':
-        from ..simple import LocalSurfacePath
+        from ..pose_search.regional import LocalSurfacePath
         if not isinstance(path, LocalSurfacePath):
             raise ValueError('Local surface planning requires its saved bounded orientation reference')
     return mode

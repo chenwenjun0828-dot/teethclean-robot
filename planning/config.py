@@ -10,8 +10,23 @@ CONTINUOUS_PATH_KINDS = tuple(f'continuous_{region}_sweep' for region in REGIONS
 # 'full' runs the FCL/MuJoCo collision pipeline end to end. 'geometry_only' skips
 # every collision query and only answers "are these poses and paths reachable",
 # so its output can never become an executable plan.
-CHECK_MODES = ('full', 'geometry_only')
+CHECK_MODES = ('full', 'geometry_only', 'self_collision')
 GEOMETRY_ONLY = 'geometry_only'
+
+
+def saved_legacy_parameters(values):
+    """Validate retired saved metadata without adding it to the runtime Config."""
+    defaults = {'simple_angle_deg': -75., 'simple_angle2_deg': -33., 'retreat_mm': 15.}
+    legacy = {name: values.get(name, default) for name, default in defaults.items()}
+    for name, value in legacy.items():
+        if (isinstance(value, (bool, np.bool_))
+                or not isinstance(value, (int, float, np.integer, np.floating))
+                or not np.isfinite(value) or (name == 'retreat_mm' and value <= 0)):
+            raise ValueError(f'Invalid saved {name}; replan')
+    if (values.get('planning_mode', 'continuous') in BOUNDED_PLANNING_MODES
+            and any(legacy[name] != defaults[name] for name in defaults if name != 'retreat_mm')):
+        raise ValueError('The old simple two-angle parameters are retired; use pose_angles_deg and replan')
+    return legacy
 
 
 @dataclass
@@ -36,16 +51,19 @@ class Config:
     joint_accel_rad_s2: float = .8
     orientation_speed_deg_s: float = 15.
     speed_mm_s: float = 3.
-    retreat_mm: float = 15.
     motion_mode: str | None = None
     transfer_speed_mm_s: float = 20.
+    return_mode: str = 'straight_tcp'
+    start_mode: str = 'capture'
+    start_offset_mm: float = 100.
+    arm_posture: str = 'any'
+    joint_span_limit_deg: float | None = None
+    joint_travel_limit_deg: float | None = None
     tilt_azimuth_deg: float = 0.
     region: str = 'outer_front'
     speed_profile: str = 'local'
     orientation_audit: str = 'strict'
     planning_mode: str = 'simple'
-    simple_angle_deg: float = -75.
-    simple_angle2_deg: float = -33.
     check_mode: str = 'full'
     gravity_world: tuple = (0., 0., -1.)
     working_segment_radius_mm: float = 1.
@@ -58,9 +76,15 @@ class Config:
         if self.planning_mode not in PLANNING_MODES:
             raise ValueError('planning_mode must be continuous, simple or local_surface')
         if self.check_mode not in CHECK_MODES:
-            raise ValueError('check_mode must be full or geometry_only')
-        if self.planning_mode in BOUNDED_PLANNING_MODES and (self.simple_angle_deg, self.simple_angle2_deg) != (-75., -33.):
-            raise ValueError('The old simple two-angle parameters are retired; use pose_angles_deg (angle, azimuth, flip)')
+            raise ValueError('check_mode must be full, geometry_only or self_collision')
+        if self.start_mode not in ('capture', 'front_center'):
+            raise ValueError('start_mode must be capture or front_center')
+        if self.arm_posture not in ('any', 'elbow_up'):
+            raise ValueError('arm_posture must be any or elbow_up')
+        if self.start_mode == 'front_center' and (self.region != 'outer_front' or self.planning_mode != 'continuous'):
+            raise ValueError('front_center requires continuous outer_front planning')
+        if self.return_mode not in ('straight_tcp', 'joint_home'):
+            raise ValueError('return_mode must be straight_tcp or joint_home')
         if self.speed_profile != 'local':
             raise ValueError('Only local TOPPRA timing is supported')
         if self.orientation_audit not in ('strict', 'diagnostic'):
@@ -93,14 +117,10 @@ class Config:
                     raise ValueError('gravity_world must be a finite nonzero three-vector')
                 self.gravity_world = tuple(g/np.linalg.norm(g))
                 continue
-            if name in ('motion_mode', 'region', 'speed_profile', 'orientation_audit',
-                        'planning_mode', 'check_mode'):
+            if name in ('joint_span_limit_deg', 'joint_travel_limit_deg') and value is None:
                 continue
-            if name in ('simple_angle_deg', 'simple_angle2_deg'):
-                if (isinstance(value, (bool, np.bool_))
-                        or not isinstance(value, (int, float, np.integer, np.floating))
-                        or not np.isfinite(value)):
-                    raise ValueError(f'{name} must be finite')
+            if name in ('motion_mode', 'region', 'speed_profile', 'orientation_audit',
+                        'planning_mode', 'check_mode', 'return_mode', 'start_mode', 'arm_posture'):
                 continue
             if name == 'tilt_azimuth_deg':
                 if (isinstance(value, (bool, np.bool_))
@@ -128,6 +148,13 @@ class Config:
     def from_saved(cls, values):
         """Restore configuration; historical timing lives only in the saved trajectory."""
         values = dict(values)
+        for name in saved_legacy_parameters(values):
+            values.pop(name, None)
+        if values.pop('orientation_policy', 'fixed') != 'fixed':
+            raise ValueError('Additional orientation policy is retired; select simple, local_surface or continuous and replan')
+        # These parameters never changed the three modes under the old fixed policy.
+        values.pop('orientation_deviation_deg', None)
+        values.pop('wrist_reference_deg', None)
         values.pop('roll_step_deg', None)
         values.setdefault('pose_spacing_mm', values.get('spacing_mm', .25))
         values.setdefault('planning_mode', 'continuous')
@@ -143,7 +170,13 @@ class Config:
     def geometry_only(self):
         return self.check_mode == GEOMETRY_ONLY
 
+    @property
+    def self_collision_only(self):
+        return self.check_mode == 'self_collision'
+
     def tool_contact_policy(self):
+        if self.self_collision_only:
+            return None
         if self.motion_mode != 'contact' or self.contact_tolerance_mm is None:
             return None
         from .infrastructure.contact import ContactPolicy
@@ -157,6 +190,9 @@ class Config:
             policy = ('Collision checking is disabled by check_mode=geometry_only: '
                       'clearance, clearance_mm, transport speed and plan clearance records are '
                       'diagnostic only and this plan is never execution-ready.')
+        elif self.self_collision_only:
+            policy = ('MuJoCo robot/tool self contacts only; dental/environment clearance and dynamics '
+                      'are unverified and this plan is never execution-ready.')
         elif self.motion_mode == 'contact' and self.contact_tolerance_mm is not None:
             policy = ('Only the TCP-centered working mesh may contact either jaw within '
                       f'{self.contact_tolerance_mm:g} mm numerical tolerance; nonworking parts '
@@ -167,7 +203,7 @@ class Config:
                       'zero offset does not permit mesh penetration.')
         return {'motion_mode': self.motion_mode, 'standoff_mm': self.standoff_mm,
                 'contact_force_control': False, 'contact_policy': policy,
-                'working_contact_enabled': (not self.geometry_only and self.motion_mode == 'contact'
+                'working_contact_enabled': (self.check_mode == 'full' and self.motion_mode == 'contact'
                                             and self.contact_tolerance_mm is not None)}
 
 
@@ -192,14 +228,3 @@ def resolve_pose_angles(pose_angles_deg=None, *, tilt_deg=15., tilt_azimuth_deg=
         fixed_roll_deg = 0.
     SweepOptions(fixed_roll_deg=fixed_roll_deg)
     return tilt_deg, tilt_azimuth_deg, fixed_roll_deg
-
-
-def resolve_simple_angles(values=(-75., -33.)):
-    try:
-        values = tuple(values)
-    except TypeError as error:
-        raise ValueError('simple_angles_deg requires two finite numeric angles') from error
-    if len(values) != 2 or any(isinstance(v, (bool, np.bool_)) or not isinstance(
-            v, (int, float, np.integer, np.floating)) or not np.isfinite(v) for v in values):
-        raise ValueError('simple_angles_deg requires two finite numeric angles')
-    return tuple(map(float, values))

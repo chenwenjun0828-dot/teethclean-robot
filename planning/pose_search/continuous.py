@@ -1,8 +1,9 @@
 """Whole-path IK branch selection with three prescribed local tool angles."""
 import numpy as np
 from scipy.spatial.transform import Rotation
-from .constraints import pose_at, target_at
+from .constraints import target_at
 from ..config import SweepOptions, BOUNDED_PLANNING_MODES
+from ..infrastructure.posture import ArmPosture
 
 
 class SweepFailure(RuntimeError):
@@ -85,47 +86,66 @@ def whole_path_search(nodes, cfg, edge_valid, seed, node_valid=None):
         if not failed: return [bank[i] for bank, i in zip(nodes, selected)]
 
 
-def candidate_nodes(path, parameters, robot, checker, world, cfg, fixed_roll_deg=0.):
+def candidate_nodes(path, parameters, robot, checker, world, cfg, fixed_roll_deg=0., *, initial_seeds=()):
     nodes, rejected = [], []
+    posture = ArmPosture(robot, cfg)
     SweepOptions(fixed_roll_deg=fixed_roll_deg)
     for i, s in enumerate(parameters):
         bank = []
         normal = path.normal(s)
         target = target_at(path, s, fixed_roll_deg, world, cfg)
         local_r = world[:3, :3].T@target[:3, :3]
-        if (cfg.geometry_only or cfg.planning_mode in BOUNDED_PLANNING_MODES
+        if (cfg.geometry_only or cfg.self_collision_only or cfg.planning_mode in BOUNDED_PLANNING_MODES
                 or (local_r@checker.tool_center_tcp)@normal > .001):
             # Collision is evaluated lazily for globally selected candidates below.
-            for q in robot.solutions(target):
-                bank.append({'q': q, 'roll': float(fixed_roll_deg), 'pose': target})
+            # Retain home-seeded branches, then include legal turn representations
+            # near every preceding candidate. Robot.solutions owns limits and FK;
+            # the global graph still checks actual (not modulo 2*pi) joint steps.
+            seeds = [None]+([n['q'] for n in nodes[-1]] if nodes else list(initial_seeds))
+            candidates = []
+            for seed in seeds:
+                candidates.extend(robot.solutions(target, seed=seed))
+            if candidates:
+                # Vectorize comparisons without rounding or changing the tolerance
+                # or first-occurrence ordering of the candidate bank.
+                accepted = np.empty((len(candidates), len(candidates[0])))
+                for q in candidates:
+                    if (not np.any(np.max(abs(accepted[:len(bank)]-q), axis=1) < 1e-5)
+                            and posture.check(q)[0]):
+                        accepted[len(bank)] = q
+                        bank.append({'q': q, 'roll': float(fixed_roll_deg), 'pose': target})
         nodes.append(bank)
         if not bank:
             rejected.append({'layer': i, 'parameter': float(s), 'tooth': path.tooth(s),
                              'part': path.part_index(s)})
-            raise SweepFailure('no_ik_candidates', layer=i, rejected_samples=rejected)
+            raise SweepFailure('no_elbow_up_ik_candidates' if posture.enabled else 'no_ik_candidates',
+                               layer=i, rejected_samples=rejected)
         if i % 40 == 0 or i == len(parameters)-1:
-            print(f'Continuous candidates {i+1}/{len(parameters)}; invalid positions {len(rejected)}', flush=True)
-    if rejected:
-        raise SweepFailure('no_collision_free_ik', layer=rejected[0]['layer'], rejected_samples=rejected)
+            print(f'Continuous candidates {i+1}/{len(parameters)}; bank {len(bank)}; '
+                  f'invalid positions {len(rejected)}', flush=True)
     return nodes
 
 
 def solve_sweep(path, parameters, robot, checker, world, cfg, fixed_roll_deg=0.):
     """Select one IK solution per fixed-angle pose, checking full connectivity."""
     if cfg.planning_mode in BOUNDED_PLANNING_MODES:
-        from ..simple import solve_sweep as solve_regional
+        from .regional import solve_sweep as solve_regional
         return solve_regional(path, parameters, robot, checker, world, cfg)
     nodes = candidate_nodes(path, parameters, robot, checker, world, cfg, fixed_roll_deg)
+    posture = ArmPosture(robot, cfg)
     if cfg.geometry_only:
         # No collision predicate exists, so the sequence only has to be
         # connected: adjacent node and orientation limits are enforced in the
         # graph itself by whole_path_search.
         def connected(a, b):
-            return np.max(abs(a['q']-b['q'])) <= cfg.joint_step_rad, ''
+            return posture.edge(a['q'], b['q'])
 
         return whole_path_search(nodes, cfg, connected, robot.home)
 
     def check_edge(a, b):
+        valid, reason = posture.edge(a['q'], b['q'])
+        if not valid:
+            return valid, reason
         check = checker.edge(a['q'], b['q'], cfg.clearance_mm*.001, cfg.sweep_step_rad)
         return check.valid, check.pair
 

@@ -57,8 +57,9 @@
     <mesh file="wrist2_1.obj"/>
     <mesh file="wrist2_2.obj"/>
     <mesh file="wrist3.obj"/>
-    <mesh name="force_sensor_mesh" file="force_sensor.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="end_scaler_mesh" file="end_scaler.stl" scale="0.001 0.001 0.001"/>
+    <!-- Uniform 0.9698647568888262 fit to the measured flange TCP; source STL is in mm. -->
+    <mesh name="end_scaler_mesh" file="end_scaler.stl"
+      scale="0.0009698647568888262 0.0009698647568888262 0.0009698647568888262"/>
   </asset>
 
   <worldbody>
@@ -114,29 +115,24 @@
                   <geom material="linkgray" mesh="wrist3" class="visual"/>
                   <geom class="eef_collision" pos="0 0.08 0" quat="1 1 0 0" size="0.04 0.02"/>
                   <site name="attachment_site" pos="0 0.1 0" quat="-1 1 0 0"/>
-                  <body name="force_sensor_link" pos="0 0.087 0" quat="-1 1 0 0">
-                    <inertial mass="0.26" pos="0.000167704 0.000153922 0.021011944"
-                      diaginertia="0.000157414 0.000171939 0.000258275"/>
-                    <geom name="force_sensor_geom" type="mesh" mesh="force_sensor_mesh"
-                      pos="-0.0375 -0.0375 0" rgba="0.88 0.55 0.20 1"/>
-                    <!-- Tool mount aligned with sensor +Z; 180-degree roll from the former mounting. -->
-                    <body name="end_scaler_link" pos="0 0 0.0405" quat="1 0 0 0">
-                      <inertial mass="0.30" pos="0.011516313 -0.000035074 0.020170779"
-                        diaginertia="0.000701646 0.001073208 0.000551428"/>
-                      <geom name="end_scaler_geom" type="mesh" mesh="end_scaler_mesh"
-                        pos="-0.06936466 0.06565 0.125569305" quat="0 1 0 0"
-                        rgba="0.36 0.68 0.84 1"/>
-                      <!-- D405 front face; optical center is approximate until calibrated. -->
-                      <camera name="scaler_camera" pos="0.051 0 0.027"
-                        quat="0 1 0 0" fovy="58"/>
-                      <site name="scaler_force_site" pos="0 0 0" quat="1 0 0 0"/>
-                        <!-- +X follows the straight scaler shaft toward the working end.
-                             +Y is radial in the bending plane, toward the marked outward side.
-                             +Z = +X cross +Y; the TCP origin remains at the measured mesh tip. -->
-                      <site name="scaler_tcp" pos="-0.001155821 0.000026541 0.123973109"
-                        quat="0.589255622051 0.589255622051 -0.390868023610 0.390868023610"
-                        size="0.002" rgba="0 1 0 1"/>
-                    </body>
+                  <!-- Complete 1124 assembly: maximum-Z plane remains flush with attachment_site.
+                       Its circular centre is shifted +0.282244 / -2.264709 mm in flange X/Y. -->
+                  <body name="end_scaler_link" pos="0 0.1 0" quat="-1 1 0 0">
+                    <!-- Combined legacy payload inertia; not measured for this assembly. -->
+                    <inertial mass="0.56" pos="0.006247315964285652 0.000052674142857135 0.02925774846428553"
+                      fullinertia="0.001078136777174154 0.001482157538113894 0.000827646711368542 0.000000298745809129 -0.000062688685216465 0.000001043996735738"/>
+                    <geom name="end_scaler_geom" type="mesh" mesh="end_scaler_mesh"
+                      pos="0.0001319752183132264 -0.0021157455344361542 0.11589872745600162"
+                      quat="0 1 0 0" rgba="0.36 0.68 0.84 1"/>
+                    <!-- Preserve the former approximate camera pose relative to the flange. -->
+                    <camera name="scaler_camera" pos="0.051 0 0.0545"
+                      quat="0 1 0 0" fovy="58"/>
+                    <!-- Virtual force reference; not a measured physical sensor plane. -->
+                    <site name="scaler_force_site" pos="0 0 0.0275" quat="1 0 0 0"/>
+                    <!-- Measured flange TCP aligned with the scaled/translated CAD tip.
+                         +X along straight shaft, +Y radial, +Z = +X cross +Y. -->
+                    <site name="scaler_tcp" pos="-0.00658 -0.00209 0.22947"
+                      quat="0.5 0.5 -0.5 0.5" size="0.002" rgba="0 1 0 1"/>
                   </body>
                 </body>
               </body>

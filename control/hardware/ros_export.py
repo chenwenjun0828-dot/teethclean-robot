@@ -13,23 +13,18 @@ from .trajectory_contract import (JointTrajectory, SCHEMA, UNITS, UR_JOINTS, UR_
 def source_gates(report, request):
     session = request.get('perception_session') or report.get('perception_session') or {}
     return {'check_mode': report.get('check_mode'), 'execution_ready': report.get('execution_ready') is True,
+            'arm_posture': report.get('config', {}).get('arm_posture', 'any'),
+            'orientation_policy': report.get('config', {}).get('orientation_policy', 'fixed'),
+            'orientation_deviation_deg': report.get('config', {}).get('orientation_deviation_deg', 5.),
+            'joint_span_limit_deg': report.get('config', {}).get('joint_span_limit_deg'),
+            'joint_travel_limit_deg': report.get('config', {}).get('joint_travel_limit_deg'),
             'simulation_only': report.get('simulation_only', True),
             'robot_execution_allowed': session.get('robot_execution_allowed') is True,
             'camera_verified': session.get('camera_frame_status') == 'live_tf_verified',
             'camera_frame_status': session.get('camera_frame_status'), 'status': report.get('status')}
 
 
-def verify_fingerprints(value):
-    if isinstance(value, dict):
-        if 'path' in value and 'sha256' in value:
-            if sha256(value['path']) != value['sha256']:
-                raise ValueError('Source changed: '+str(value['path']))
-        else:
-            for item in value.values():
-                verify_fingerprints(item)
-    elif isinstance(value, list):
-        for item in value:
-            verify_fingerprints(item)
+from planning.infrastructure.io import verify_fingerprints
 
 
 def sample_grid(plan, step_s, slow):
@@ -60,7 +55,8 @@ def interpolation_audit(curve, plan, robot, order, slow, config):
     from scipy.spatial.transform import Rotation
     maximum = {'source_position_error_mm': 0., 'source_orientation_error_deg': 0.,
                'tcp_reference_error_mm': 0., 'tcp_reference_angle_deg': 0.,
-               'max_joint_speed_rad_s': 0., 'max_joint_accel_rad_s2': 0.}
+               'max_joint_speed_rad_s': 0., 'max_joint_accel_rad_s2': 0.,
+               'tcp_angular_speed_bound_deg_s': 0.}
     bad = []
     inverse = np.argsort(order)
     for i, (left, right, c) in enumerate(zip(curve.times[:-1], curve.times[1:], curve.coefficients)):
@@ -73,6 +69,10 @@ def interpolation_audit(curve, plan, robot, order, slow, config):
                 key = 'max_joint_speed_rad_s' if derivative == 1 else 'max_joint_accel_rad_s2'
                 bound = float(np.maximum(abs(lo), abs(hi)).max())
                 maximum[key] = max(maximum[key], bound)
+                if derivative == 1:
+                    maximum['tcp_angular_speed_bound_deg_s'] = max(
+                        maximum['tcp_angular_speed_bound_deg_s'],
+                        float(np.degrees(np.maximum(abs(lo), abs(hi)).sum())))
                 limit = config['joint_speed_rad_s'] if derivative == 1 else config['joint_accel_rad_s2']
                 failed |= bound > limit+1e-5
         for fraction in (.25, .5, .75):
@@ -106,7 +106,13 @@ class _ControllerView:
         return getattr(self.original, name)
 
     def sample(self, time_s):
-        q, v, a, _, _ = self.curve.sample(min(time_s*self.slow, self.curve.duration))
+        clock = time_s*self.slow
+        index = int(np.searchsorted(self.original.times, time_s))
+        if index < len(self.original.times) and time_s == self.original.times[index]:
+            # Reference waypoint times identify the corresponding emitted ROS
+            # waypoint, whose authoritative clock has integer nanoseconds.
+            clock = round(clock*1e9)/1e9
+        q, v, a, _, _ = self.curve.sample(min(clock, self.curve.duration))
         state = self.original.sample(time_s)
         return dict(state, q=q[self.inverse], dq=v[self.inverse], ddq=a[self.inverse])
 
@@ -129,8 +135,11 @@ def export_plan(directory, output, *, mapping=None, target_names=None, step_s=.0
     verify_fingerprints(report)
     verify_fingerprints(request)
     checker = None
-    if report.get('check_mode') == 'geometry_only':
+    if report.get('check_mode') in ('geometry_only', 'self_collision'):
         _, _, robot, _, _, _, plan, _ = load_scene(directory)
+        if report.get('check_mode') == 'self_collision':
+            from planning.infrastructure.collision import SelfCollisionChecker
+            checker = SelfCollisionChecker(robot)
     else:
         from planning.motion_planning.execution import load_verified
         _, _, plan, checker = load_verified(directory)
@@ -142,9 +151,16 @@ def export_plan(directory, output, *, mapping=None, target_names=None, step_s=.0
     target_names = UR_JOINTS if target_names is None else target_names
     order = joint_order(plan.joint_names, mapping, target_names)
     output.mkdir(parents=True)
+    transfer = load_transfer_record(directory, report, request)
+    stopped = {0, len(plan.joints)-1}
+    if transfer is not None:
+        stopped.update(segment[key] for segment in transfer['segments']
+                       for key in ('start_waypoint', 'end_waypoint'))
+    anchors = {round(float(plan.times[i])*slowdown*1e9): i for i in stopped}
     snapshots = {}
     for name in ('planning_report.json', 'request.json', 'sweep_reference.json', 'perception_reference.json',
-                 'transfer_reference.json', 'dynamics_validation.json', 'tool_contact_manifest.json'):
+                 'transfer_reference.json', 'start_reference.json', 'orientation_reference.json',
+                 'dynamics_validation.json', 'tool_contact_manifest.json'):
         if (directory/name).is_file():
             shutil.copyfile(directory/name, output/name)
             snapshots[name] = sha256(output/name)
@@ -161,11 +177,13 @@ def export_plan(directory, output, *, mapping=None, target_names=None, step_s=.0
         points = []
         for index, t in enumerate(times):
             state = plan.sample(min(t/slowdown, plan.duration))
-            if index in (0, len(times)-1):
-                if not np.allclose([state['dq'], state['ddq']], 0., atol=1e-8, rtol=0):
+            anchor = anchors.get(round(float(t)*1e9))
+            if anchor is not None:
+                endpoint = plan.sample(float(plan.times[anchor]))
+                if not np.allclose([endpoint['dq'], endpoint['ddq']], 0., atol=1e-8, rtol=0):
                     raise ValueError('Source endpoints are not stopped')
-                # Preserve the saved home exactly instead of polynomial roundoff.
-                state = dict(state, q=plan.joints[0 if index == 0 else -1],
+                # Preserve every stopped phase endpoint before clock quantization.
+                state = dict(state, q=plan.joints[anchor],
                              dq=np.zeros(6), ddq=np.zeros(6))
             pose = robot.fk(state['q'], full=True)
             points.append({'time_from_start': float(t), 'positions': state['q'][order].tolist(),
@@ -186,15 +204,16 @@ def export_plan(directory, output, *, mapping=None, target_names=None, step_s=.0
         raise ValueError('ROS interpolation audit failed; see failed_audit.json')
     view = _ControllerView(plan, curve, order, slowdown, audit)
     with tempfile.TemporaryDirectory(prefix='ur7e_export_audit_') as temporary:
-        for name in ('planning_report.json', 'sweep_reference.json', 'perception_reference.json'):
+        for name in ('planning_report.json', 'request.json', 'orientation_reference.json',
+                     'sweep_reference.json', 'perception_reference.json'):
             if (directory/name).exists():
                 shutil.copyfile(directory/name, Path(temporary)/name)
         trace_audit = audit_trace(temporary, view, robot)
         shutil.copyfile(Path(temporary)/'trace_audit.json', output/'ros_trace_audit.json')
-    transfer = load_transfer_record(directory, report, request)
     transfer_audit = audit_transfers(view, robot, Config.from_saved(report['config']), transfer) if transfer else None
     motion_audit = None
-    if checker is not None:
+    if checker is not None or (report['config'].get('joint_span_limit_deg') is not None or
+                               report['config'].get('joint_travel_limit_deg') is not None):
         from planning.infrastructure.audit import audit_motion
         from planning.infrastructure.trajectory import Trajectory
         inverse = np.argsort(order)
@@ -202,7 +221,11 @@ def export_plan(directory, output, *, mapping=None, target_names=None, step_s=.0
             [curve.sample((a+b)/2)[4] for a, b in zip(curve.times[:-1], curve.times[1:])],
             np.zeros(len(curve.times)-1, int), plan.joint_names,
             coefficients=np.asarray(curve.coefficients)[:, :, inverse])
-        motion_audit = audit_motion(controller_plan, robot, checker, Config.from_saved(report['config']))
+        if checker is not None:
+            motion_audit = audit_motion(controller_plan, robot, checker, Config.from_saved(report['config']))
+        else:
+            from planning.infrastructure.joint_motion import audit_joint_motion
+            motion_audit = {'joint_motion_audit': audit_joint_motion(controller_plan, Config.from_saved(report['config']))}
     write_json(output/'ros_transfer_audit.json', transfer_audit)
     write_json(output/'trajectory.json', record)
     result = {'schema': 1, 'source': gates, 'load_verified_passed': report.get('check_mode') == 'full',

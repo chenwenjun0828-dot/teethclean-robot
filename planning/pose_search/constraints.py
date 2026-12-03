@@ -82,6 +82,6 @@ def pose_at(point, tangent, normal, roll, world, cfg):
 
 def target_at(path, s, roll, world, cfg):
     if cfg.planning_mode in BOUNDED_PLANNING_MODES:
-        from ..simple import target_at as simple_target
+        from .regional import target_at as simple_target
         return simple_target(path, s, roll, world, cfg)
     return pose_at(path.evaluate(s), unit(path.evaluate(s, 1)), path.normal(s), roll, world, cfg)

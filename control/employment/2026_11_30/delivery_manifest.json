@@ -1,0 +1,207 @@
+{
+  "status": "four_complete_geometry_only_paths_verified",
+  "transfer_policy": "straight_tcp_entry_joint_home_return_v1",
+  "script_sha256": "9cbfb4149f02003afdc94c716da88a538c94f4d03d46fd455f73375f18ceb4b2",
+  "records": [
+    {
+      "standoff_mm": 0,
+      "status": "geometry_only_verified",
+      "pose_count": 1853,
+      "point_count": 23587,
+      "duration_s": 206.0214537665197,
+      "entry_duration_s": 50.76024397697419,
+      "trace_duration_s": 84.02274646504071,
+      "return_duration_s": 71.2384633245048,
+      "pose_max_joint_step_rad": 0.10586803818145407,
+      "pose_fk_error_mm": 9.019494489765867e-13,
+      "pose_fk_angle_error_deg": 1.0756805064760496e-13,
+      "config_changes_vs_20261116": {
+        "standoff_mm": [
+          1.0,
+          0.0
+        ],
+        "return_mode": [
+          null,
+          "joint_home"
+        ]
+      },
+      "start_end_joints_rad": [
+        -1.270250629601473,
+        -1.943773187946085,
+        -1.7770942443806261,
+        -0.5298819609054785,
+        2.3497367719599658,
+        -2.524444230084598
+      ],
+      "model_sha256": "acf1b5424adfe5d41e7c2614d31038557db0115617e41053782ead637ed72594",
+      "trajectory_sha256": "34074eff6b552600e8d5f1e7d79b4023b818c6541c0e237ae92cbf7693c717e4",
+      "planning_report_sha256": "f28be799722706ffe1e7f0646a2cad6eff0bfa6c63fe1b1d1e4abdfc52612bf2",
+      "transfer_reference_sha256": "d417e4d12cbc714f52af55b60043824ee389f3c9ad644b1978336f6c8c76e163",
+      "export_report_sha256": "d90ac7638aebc029b19ceb4f54c745c9ab08f326edc1163a888dd2d3919d2769",
+      "execution_ready": false,
+      "hardware_execution_ready": false,
+      "robot_execution_allowed": false,
+      "collision_dynamics_verified": false,
+      "planning_path": "outputs\\scaler_1124_complete_paths_20261201\\joint_home\\standoff_0mm\\planning",
+      "inspect_status": "offline_checks_passed",
+      "export_blockers": [
+        "source.check_mode",
+        "source.execution_ready",
+        "source.simulation_only",
+        "source.robot_execution_allowed",
+        "source.camera_verified",
+        "full_load_verified_missing",
+        "ros_full_motion_audit_missing"
+      ]
+    },
+    {
+      "standoff_mm": 1,
+      "status": "geometry_only_verified",
+      "pose_count": 1853,
+      "point_count": 23618,
+      "duration_s": 206.4889546513512,
+      "entry_duration_s": 50.75597681435064,
+      "trace_duration_s": 84.4120738610307,
+      "return_duration_s": 71.32090397596986,
+      "pose_max_joint_step_rad": 0.10947163661413706,
+      "pose_fk_error_mm": 1.121270291988505e-12,
+      "pose_fk_angle_error_deg": 1.0619019683145922e-13,
+      "config_changes_vs_20261116": {
+        "return_mode": [
+          null,
+          "joint_home"
+        ]
+      },
+      "start_end_joints_rad": [
+        -1.270250629601473,
+        -1.943773187946085,
+        -1.7770942443806261,
+        -0.5298819609054785,
+        2.3497367719599658,
+        -2.524444230084598
+      ],
+      "model_sha256": "acf1b5424adfe5d41e7c2614d31038557db0115617e41053782ead637ed72594",
+      "trajectory_sha256": "2b2cc4553a2b4f3b4d94d48be2e97e42b05dddaa9c494ccbd095ef2b79778afa",
+      "planning_report_sha256": "55cfca5ef1f86a2f0e7b11e48e5b640a86d634c09805e46712312accb29fa855",
+      "transfer_reference_sha256": "8c478039a5480aed70778c2ba73dedcdbcaeb796fc6d5f7c075e1b3fef1d7694",
+      "export_report_sha256": "419f4882c8cbc8bece870a6d979115e9a838ff1ec0fdd7bda351fa503c5baa6b",
+      "execution_ready": false,
+      "hardware_execution_ready": false,
+      "robot_execution_allowed": false,
+      "collision_dynamics_verified": false,
+      "planning_path": "outputs\\scaler_1124_complete_paths_20261201\\joint_home\\standoff_1mm\\planning",
+      "inspect_status": "offline_checks_passed",
+      "export_blockers": [
+        "source.check_mode",
+        "source.execution_ready",
+        "source.simulation_only",
+        "source.robot_execution_allowed",
+        "source.camera_verified",
+        "full_load_verified_missing",
+        "ros_full_motion_audit_missing"
+      ]
+    },
+    {
+      "standoff_mm": 2,
+      "status": "geometry_only_verified",
+      "pose_count": 1853,
+      "point_count": 23661,
+      "duration_s": 207.4455809921311,
+      "entry_duration_s": 50.76020388596608,
+      "trace_duration_s": 85.28468739619676,
+      "return_duration_s": 71.40068970996828,
+      "pose_max_joint_step_rad": 0.11332483223544854,
+      "pose_fk_error_mm": 1.1157603309187457e-12,
+      "pose_fk_angle_error_deg": 1.0716845594893534e-13,
+      "config_changes_vs_20261116": {
+        "standoff_mm": [
+          1.0,
+          2.0
+        ],
+        "return_mode": [
+          null,
+          "joint_home"
+        ]
+      },
+      "start_end_joints_rad": [
+        -1.270250629601473,
+        -1.943773187946085,
+        -1.7770942443806261,
+        -0.5298819609054785,
+        2.3497367719599658,
+        -2.524444230084598
+      ],
+      "model_sha256": "acf1b5424adfe5d41e7c2614d31038557db0115617e41053782ead637ed72594",
+      "trajectory_sha256": "582400027cc4110e66ca9a5a4b3d7ae3c6f0bbe65215d4f92f6a14cc065ea326",
+      "planning_report_sha256": "f16f9ada963a2bd1bb51f77870182495ca81a516929ee62355c12796cca5978b",
+      "transfer_reference_sha256": "2965052bd84479d0c912863347ac3e766bb854239e806d18771da1f2310cb8d9",
+      "export_report_sha256": "9acd234f066bf83380212833d21bd04c947f48cd9977e8490a7df8d4d5b2c87f",
+      "execution_ready": false,
+      "hardware_execution_ready": false,
+      "robot_execution_allowed": false,
+      "collision_dynamics_verified": false,
+      "planning_path": "outputs\\scaler_1124_complete_paths_20261201\\joint_home\\standoff_2mm\\planning",
+      "inspect_status": "offline_checks_passed",
+      "export_blockers": [
+        "source.check_mode",
+        "source.execution_ready",
+        "source.simulation_only",
+        "source.robot_execution_allowed",
+        "source.camera_verified",
+        "full_load_verified_missing",
+        "ros_full_motion_audit_missing"
+      ]
+    },
+    {
+      "standoff_mm": 3,
+      "status": "geometry_only_verified",
+      "pose_count": 1853,
+      "point_count": 23666,
+      "duration_s": 207.99096105890857,
+      "entry_duration_s": 50.745267851334106,
+      "trace_duration_s": 85.76770785319145,
+      "return_duration_s": 71.47798535438301,
+      "pose_max_joint_step_rad": 0.1175371941767347,
+      "pose_fk_error_mm": 1.047382306668854e-12,
+      "pose_fk_angle_error_deg": 9.942115339429971e-14,
+      "config_changes_vs_20261116": {
+        "standoff_mm": [
+          1.0,
+          3.0
+        ],
+        "return_mode": [
+          null,
+          "joint_home"
+        ]
+      },
+      "start_end_joints_rad": [
+        -1.270250629601473,
+        -1.943773187946085,
+        -1.7770942443806261,
+        -0.5298819609054785,
+        2.3497367719599658,
+        -2.524444230084598
+      ],
+      "model_sha256": "acf1b5424adfe5d41e7c2614d31038557db0115617e41053782ead637ed72594",
+      "trajectory_sha256": "39004d3daae66e197f9663b97d2677debfa92f3a41b617cf0309dafc126365eb",
+      "planning_report_sha256": "8301280debda69662bd0e78bac857ca71fa9656a7f80de410336b0bb7ef60594",
+      "transfer_reference_sha256": "2cbb152103793c080bc3ebda559b6eb7ed15eb5eddc27c579b6d182968211d14",
+      "export_report_sha256": "0fd1242d8f5069788529c4b2a018e205f6235373186bff5183b2e10df40ae16f",
+      "execution_ready": false,
+      "hardware_execution_ready": false,
+      "robot_execution_allowed": false,
+      "collision_dynamics_verified": false,
+      "planning_path": "outputs\\scaler_1124_complete_paths_20261201\\joint_home\\standoff_3mm\\planning",
+      "inspect_status": "offline_checks_passed",
+      "export_blockers": [
+        "source.check_mode",
+        "source.execution_ready",
+        "source.simulation_only",
+        "source.robot_execution_allowed",
+        "source.camera_verified",
+        "full_load_verified_missing",
+        "ros_full_motion_audit_missing"
+      ]
+    }
+  ]
+}

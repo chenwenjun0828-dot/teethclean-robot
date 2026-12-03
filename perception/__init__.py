@@ -1,1 +1,1 @@
-"""Global dental camera capture, registration, and independent evaluation."""
+"""Perception workflows, region geometry and published optical-session loading."""

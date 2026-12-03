@@ -17,8 +17,8 @@ from control.force.contact_experiment import write_csv
 from planning.infrastructure.io import dump, fingerprint
 from planning.infrastructure.trajectory import Trajectory
 from planning.config import Config, SweepOptions
-from planning.test_sweep import build_reference
-from planning.test_sweep import straight_geometry
+from tests.test_sweep import build_reference
+from tests.test_sweep import straight_geometry
 
 
 class RegionalForceTests(unittest.TestCase):

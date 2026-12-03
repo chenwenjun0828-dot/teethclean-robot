@@ -1,19 +1,13 @@
-"""Tooth-instance segmentation and topology-aware post-processing."""
+"""Saved tooth-instance prediction validation and connected-component cleanup."""
 
 from .algorithm import (
     clean_instances,
     face_neighbours,
     load_prediction,
-    monotone_assignment,
-    principal_arc,
-    propagate_on_tooth_surface,
 )
 
 __all__ = [
     'clean_instances',
     'face_neighbours',
     'load_prediction',
-    'monotone_assignment',
-    'principal_arc',
-    'propagate_on_tooth_surface',
 ]

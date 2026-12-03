@@ -457,13 +457,27 @@ class LoadedModelPartitionTests(unittest.TestCase):
 
     def test_actual_partition_and_json_manifest(self):
         manifest = self.engine.contact_manifest
-        self.assertEqual(len(manifest['working_face_indices']), 48)
-        self.assertEqual(len(manifest['nonworking_face_indices']), 8102)
-        self.assertEqual(len(manifest['mixed_boundary_face_indices']), 36)
+        tool = self.robot.model.geom('ur_end_scaler_geom').id
+        vertices, faces = mesh_from_geom(self.robot.model, tool)
+        working = np.asarray(manifest['working_face_indices'])
+        nonworking = np.asarray(manifest['nonworking_face_indices'])
+        mixed = np.asarray(manifest['mixed_boundary_face_indices'])
+        self.assertGreater(len(working), 0)
+        self.assertGreater(len(mixed), 0)
+        # Every triangle of the complete sensor/bracket/scaler assembly remains
+        # checked; mixed sphere-boundary triangles never gain contact permission.
+        self.assertEqual(len(faces), 60230)
+        np.testing.assert_array_equal(np.sort(np.r_[working, nonworking]), np.arange(len(faces)))
+        self.assertEqual(len(np.intersect1d(working, nonworking)), 0)
+        self.assertTrue(np.isin(mixed, nonworking).all())
+        tcp_local = vertices @ np.asarray(manifest['tcp_from_geom_m'])[:3, :3].T + np.asarray(manifest['tcp_from_geom_m'])[:3, 3]
+        sensor_faces = np.flatnonzero(np.linalg.norm(tcp_local[faces], axis=2).min(axis=1) > .15)
+        self.assertGreater(len(sensor_faces), 1000)
+        self.assertTrue(np.isin(sensor_faces, nonworking).all())
         self.assertEqual(json.loads(json.dumps(manifest, allow_nan=False)), manifest)
         self.assertEqual(set(manifest['jaws']), {'mandibular', 'maxillary'})
         names = [self.robot.model.geom(g).name for g, _, _ in self.engine.parts]
-        self.assertIn('ur_force_sensor_geom', names)
+        self.assertNotIn('ur_force_sensor_geom', names)
         self.assertIn('ur_end_scaler_geom', names)
 
     def test_tcp_frame_partition_matches_actual_fk_vertices(self):

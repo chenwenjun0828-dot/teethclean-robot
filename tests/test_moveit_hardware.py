@@ -92,7 +92,7 @@ class MoveItHardwareTests(unittest.TestCase):
             if on_sleep:
                 on_sleep(clock)
         return operation(command, self.path, self.root/'run', speed_factor=factor,
-            operator=operator, options=options, expected_sha256=self.digest, allow_retiming=True,
+            operator=operator, options=options, allow_retiming=True,
             backend_factory=factory, now=clock.now, sleep=sleep)
 
     def test_legacy_defaults_and_no_extra_motion(self):
@@ -202,7 +202,7 @@ class MoveItHardwareTests(unittest.TestCase):
         self.assertTrue(result['stop']['confirmed'])
 
     def test_start_mismatch_refuses_without_moving_to_start(self):
-        result = self.invoke(fault=lambda b, s: s.update(q=[2.]*6))
+        result = self.invoke(options={'auto_start': False}, fault=lambda b, s: s.update(q=[2.]*6))
         self.assertEqual(result['fault'], 'joint_position_mismatch')
         self.assertEqual((self.backends[0].sent, self.backends[0].cancelled), (0, 0))
 
@@ -226,10 +226,10 @@ class MoveItHardwareTests(unittest.TestCase):
             self.path.write_bytes(self.path.read_bytes()+b' ')
             control.handle_key('S')
         result = self.invoke(operator=ScriptedKeyboard(change))
-        self.assertEqual(result['fault'], 'input_or_script_changed_before_send')
+        self.assertEqual(result['fault'], 'trajectory_changed_before_send')
         self.assertEqual(self.backends[0].sent, 0)
 
-    def test_modified_script_during_s_wait_refuses(self):
+    def test_script_is_not_bound_to_original_trajectory_or_self_hash(self):
         spec = importlib.util.spec_from_file_location('modified_moveit_replay', self.script)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -237,14 +237,13 @@ class MoveItHardwareTests(unittest.TestCase):
             self.script.write_bytes(self.script.read_bytes()+b'\n')
             control.handle_key('S')
         result = self.invoke(operator=ScriptedKeyboard(change), operation=module.moveit_operation)
-        self.assertEqual(result['fault'], 'input_or_script_changed_before_send')
-        self.assertEqual(self.backends[0].sent, 0)
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(self.backends[0].sent, 1)
+        self.assertEqual(result['source_validation'], 'not_checked_by_generic_executor')
+        self.assertNotIn('trajectory_sha256', result)
 
-    def test_no_matching_hash_duplicate_fields_or_invalid_endpoints(self):
-        with self.assertRaisesRegex(ValueError, 'SHA256'):
-            moveit_operation('inspect', self.path, expected_sha256='0'*64)
-        with self.assertRaisesRegex(ValueError, 'SHA256'):
-            moveit_operation('inspect', self.path)
+    def test_no_hash_required_but_duplicate_fields_or_invalid_endpoints_refuse(self):
+        self.assertEqual(moveit_operation('inspect', self.path)['status'], 'offline_checks_passed')
         for change in (lambda p: p['joint_names'].append('extra'),
                        lambda p: p['points'][0].update(velocities=[1.]*6),
                        lambda p: p['points'][0].update(accelerations=[1.]*6),
@@ -255,12 +254,11 @@ class MoveItHardwareTests(unittest.TestCase):
                 MoveItPoints(payload)
         self.path.write_text('{"joint_names": [], "joint_names": [], "points": []}', encoding='utf-8')
         with self.assertRaisesRegex(ValueError, 'Duplicate JSON key'):
-            moveit_operation('inspect', self.path, expected_sha256=sha256(self.path))
+            moveit_operation('inspect', self.path)
 
     def test_full_source_retiming_still_refuses(self):
         with self.assertRaisesRegex(ValueError, 'Full-policy retiming'):
-            moveit_operation('inspect', self.path, speed_factor=.5,
-                             expected_sha256=self.digest, allow_retiming=False)
+            moveit_operation('inspect', self.path, speed_factor=.5, allow_retiming=False)
 
     def test_speedup_checks_between_points_not_just_knot_derivatives(self):
         # Both endpoint velocities are zero, but moving between them needs positive speed.
@@ -272,22 +270,27 @@ class MoveItHardwareTests(unittest.TestCase):
 
     def test_generated_script_is_small_no_reference_data_and_imports_in_isolation(self):
         source = self.script.read_text(encoding='utf-8')
-        self.assertLess(len(source), 45000)
+        self.assertLess(len(source), 100000)
         for forbidden in ('SITE_DEPLOYMENT', 'PLAIN_REFERENCE', 'tcp_poses', 'restored_portable',
-                          'Ros1TrajectoryBackend', 'import planning'):
+                          'Ros1TrajectoryBackend', 'import planning', 'sha256', 'hashlib',
+                          'EXPECTED_TRAJECTORY_SHA256', 'MOVEIT_SCRIPT_PATH'):
             self.assertNotIn(forbidden, source)
         for node in ast.walk(ast.parse(source)):
             if isinstance(node, ast.ImportFrom):
                 self.assertFalse(node.level)
                 self.assertNotIn((node.module or '').split('.')[0], ('control', 'planning', 'perception'))
-        # Original built pair is bound to the unmodified fixture, not this test's changed q.
-        payload = read_json(self.path)
-        payload['points'][-1]['positions'] = [0.]*6
-        write_json(self.path, payload)
-        result = subprocess.run([sys.executable, '-I', '-B', str(self.script), 'inspect',
-            '--trajectory', str(self.path)], cwd=self.root, text=True, capture_output=True)
-        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
-        self.assertEqual(json.loads(result.stdout)['status'], 'offline_checks_passed')
+        for index, duration in enumerate((1., 2.)):
+            payload = copy.deepcopy(self.payload)
+            payload['points'][-1]['time_from_start'] = duration
+            arbitrary = self.root/('different_trajectory_'+str(index)+'.json')
+            write_json(arbitrary, payload)
+            result = subprocess.run([sys.executable, '-I', '-B', str(self.script), 'inspect',
+                '--trajectory', str(arbitrary)], cwd=self.root, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report['status'], 'offline_checks_passed')
+            self.assertEqual(report['original_duration_s'], duration)
+            self.assertEqual(report['trajectory_file'], str(arbitrary.resolve()))
 
     def test_generated_runtime_execution_uses_same_mock_lifecycle(self):
         spec = importlib.util.spec_from_file_location('generated_moveit_replay', self.script)
@@ -327,6 +330,55 @@ class MoveItHardwareTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             MoveItPoints(payload)
 
+    def test_uniform_time_sampling_preserves_analytic_quintic_and_endpoints(self):
+        def analytic(t):
+            return (.3*(10*t**3-15*t**4+6*t**5),
+                    .3*(30*t**2-60*t**3+30*t**4),
+                    .3*(60*t-180*t**2+120*t**3))
+        payload = dict(joint_names=self.payload['joint_names'], points=[])
+        for t in (0., .13, .57, 1.):
+            q, v, a = analytic(t)
+            payload['points'].append(dict(positions=[q]*6, velocities=[v]*6,
+                accelerations=[a]*6, time_from_start=t))
+        original = copy.deepcopy(payload)
+        curve = MoveItPoints(payload)
+        sampled = curve.resampled(200)
+        self.assertIs(curve.resampled(None), curve)
+        self.assertEqual(len(sampled.times), 200)
+        np.testing.assert_allclose(sampled.times, np.linspace(0., 1., 200), atol=.51e-9, rtol=0)
+        for index, t in enumerate(sampled.times):
+            for value, expected in zip((sampled.q[index], sampled.v[index], sampled.a[index]), analytic(t)):
+                np.testing.assert_allclose(value, expected, atol=1e-10, rtol=0)
+        self.assertEqual(sampled.record['points'][0], payload['points'][0])
+        self.assertEqual(sampled.record['points'][-1], payload['points'][-1])
+        self.assertEqual(payload, original)
+        for count in (0, 1, -2, True, 2.5, '200'):
+            with self.subTest(count=count), self.assertRaises(ValueError):
+                curve.resampled(count)
+        with self.assertRaisesRegex(ValueError, 'clock resolution'):
+            curve.resampled(1000000002)
+
+    def test_sampled_curve_is_sent_and_input_is_unchanged(self):
+        result = self.invoke(operation=lambda *a, **kw: moveit_operation(*a, sample_points=200, **kw))
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(len(self.backends[0].curve.times), 200)
+        self.assertEqual(result['original_points'], len(self.payload['points']))
+        self.assertEqual(result['sampling']['mode'], 'uniform_time')
+        self.assertFalse(result['sampling']['original_interpolation_audit_applies'])
+        self.assertEqual(sha256(self.path), self.digest)
+        with self.assertRaisesRegex(ValueError, 'Full-policy resampling'):
+            moveit_operation('inspect', self.path, sample_points=200, allow_retiming=False)
+
+    def test_generated_script_uniform_sampling_cli(self):
+        result = subprocess.run([sys.executable, '-I', '-B', str(self.script), 'inspect',
+            '--trajectory', str(self.path), '--sample-points', '200', '--speed-factor', '.5'],
+            cwd=self.root, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report['points'], 200)
+        self.assertEqual(report['commanded_duration_s'], 2.)
+        self.assertEqual(report['sampling']['requested_points'], 200)
+
     def test_model_limit_units_and_lower_of_urdf_and_moveit(self):
         names = self.payload['joint_names']
         urdf = '<robot>'+''.join('<joint name="'+n+'"><limit velocity="2"/></joint>' for n in names)+'</robot>'
@@ -364,6 +416,9 @@ class MoveItTransportTests(unittest.TestCase):
             'trajectory_msgs.msg': SimpleNamespace(JointTrajectoryPoint=SimpleNamespace)}
         with patch.dict(sys.modules, modules):
             backend = MoveItBackend(dict(MOVEIT_OPTIONS), curve)
+            modules['moveit_commander'].MoveGroupCommander.assert_called_once_with(
+                'manipulator', robot_description='robot_description', wait_for_servers=10.)
+            client.wait_for_server.assert_called_once_with(10.)
             self.assertEqual(client.send_goal.call_count, 0)
             backend.send(curve)
             goal = client.send_goal.call_args.args[0]
@@ -374,6 +429,8 @@ class MoveItTransportTests(unittest.TestCase):
                 header=SimpleNamespace(stamp=SimpleNamespace(to_sec=lambda: 10.)))
             backend._joints(msg)
             self.assertEqual(backend.snapshot()['q'], list(reversed(range(6))))
+            with self.assertRaisesRegex(ValueError, 'once'):
+                backend.send(curve)
             self.assertEqual(backend.stop(), [])
             client.cancel_goal.assert_called_once()
             group.stop.assert_called_once()

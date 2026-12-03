@@ -1,29 +1,13 @@
 """Explicit inputs, units and reproducible exports for planning."""
 from dataclasses import dataclass
 from pathlib import Path
-import hashlib
-import json
+import os
+from copy import deepcopy
 import numpy as np
+from perception.infrastructure.transforms import validate_transform
+from perception.infrastructure.io import write_json as dump, fingerprint
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-def dump(path, value):
-    def convert(x):
-        if isinstance(x, np.ndarray):
-            return x.tolist()
-        if isinstance(x, np.generic):
-            return x.item()
-        if isinstance(x, Path):
-            return str(x.resolve())
-        raise TypeError(type(x).__name__)
-    Path(path).write_text(json.dumps(value, default=convert, indent=2,
-                                    ensure_ascii=False, allow_nan=False), encoding='utf-8')
-
-
-def fingerprint(path):
-    path = Path(path).resolve()
-    return {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
 
 
 def manifest_path(value, folder, path_base=None):
@@ -38,6 +22,26 @@ def manifest_path(value, folder, path_base=None):
     if path_base == 'manifest' and not path.is_absolute():
         path = Path(folder) / path
     return path.resolve()
+
+
+def relative_path(value, folder):
+    """Serialize a path relative to its manifest directory, including on Windows."""
+    try:
+        return Path(os.path.relpath(Path(value).resolve(), Path(folder).resolve())).as_posix()
+    except ValueError as error:
+        raise ValueError('Manifest paths require inputs and output on the same volume') from error
+
+
+def relative_geometry_report(report, folder):
+    """Copy a runtime report and serialize only its explicit path fields."""
+    result = deepcopy(report)
+    result['path_base'] = 'manifest'
+    for item in result.get('inputs', {}).values():
+        item['path'] = relative_path(item['path'], folder)
+    metadata = result.get('source_metadata', {})
+    if metadata.get('dataset_dir'):
+        metadata['dataset_dir'] = relative_path(metadata['dataset_dir'], folder)
+    return result
 
 
 @dataclass
@@ -63,15 +67,6 @@ def body_transform(model, data, jaw):
     transform[:3, 3] = data.xpos[body]
     return transform
 
-
-def validate_transform(value):
-    value = np.asarray(value, float)
-    if (value.shape != (4, 4) or not np.isfinite(value).all()
-            or not np.allclose(value[3], [0, 0, 0, 1])
-            or not np.allclose(value[:3, :3].T @ value[:3, :3], np.eye(3), atol=1e-8)
-            or not np.isclose(np.linalg.det(value[:3, :3]), 1., atol=1e-8)):
-        raise ValueError('Expected a rigid scan-to-world transform, translation in metres')
-    return value
 
 def unit(vector):
     vector = np.asarray(vector, float)

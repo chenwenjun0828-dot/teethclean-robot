@@ -15,7 +15,7 @@ from scipy.interpolate import BSpline
 from planning.infrastructure.io import dump, fingerprint
 from planning.infrastructure.robot import Robot, rotation_error
 from .contact_experiment import contacts, fixed_jaws, write_csv
-from planning.execute import load_verified
+from planning.motion_planning.execution import load_verified
 from pipeline.simulation import create_simulation
 from .compliance import ForceControlConfig, SensorContactForce
 from .contact_path import ContactPath, ContactPathConfig

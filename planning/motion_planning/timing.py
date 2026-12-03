@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import numpy as np
 from planning.infrastructure.io import dump, fingerprint
-from ..config import Config
+from ..config import Config, saved_legacy_parameters
 
 
 PROFILE_VERSION = 4
@@ -23,8 +23,16 @@ def run(source_dir, output, duration_s=90., *, jaw_opening_deg=None,
     source_dir, output = Path(source_dir).resolve(), Path(output).resolve()
     if output.exists() and any(output.iterdir()):
         raise ValueError('Use a new empty output directory')
-    _, _, original, checker = load_verified(source_dir, jaw_opening_deg=jaw_opening_deg)
     report = json.loads((source_dir/'planning_report.json').read_text(encoding='utf-8'))
+    from .contract import validate_pose_artifacts
+    validate_pose_artifacts(source_dir, report)
+    if report.get('check_mode') == 'self_collision':
+        from planning.visualization.view import load_scene
+        from planning.infrastructure.collision import SelfCollisionChecker
+        _, _, robot, _, _, _, original, _ = load_scene(source_dir, jaw_opening_deg=jaw_opening_deg)
+        checker = SelfCollisionChecker(robot)
+    else:
+        _, _, original, checker = load_verified(source_dir, jaw_opening_deg=jaw_opening_deg)
     request = json.loads((source_dir/'request.json').read_text(encoding='utf-8'))
     # Retiming changes the clock, retaining the source's validated joint limits.
     cfg = replace(Config.from_saved(report['config']), speed_profile='local',
@@ -35,13 +43,16 @@ def run(source_dir, output, duration_s=90., *, jaw_opening_deg=None,
     for name in ('geometry.json', 'geometry.npz', 'tooth_planes.json', 'tooth_lookup.npz',
                  'tooth_face_ids.npy', 'sweep_reference.json', 'perception_reference.json',
                  'pose_targets_world_m.npy', 'pose_joints_rad.npy', 'pose_parameters_m.npy', 'pose_search_report.json',
-                 'tool_contact_manifest.json', 'transfer_reference.json'):
+                 'tool_contact_manifest.json', 'transfer_reference.json', 'start_reference.json'):
         if (source_dir/name).exists():
             shutil.copy2(source_dir/name, output/name)
     profile = {'duration_s': duration_s, 'trace_speed_mm_s': trace_speed_mm_s,
                'transfer_speed_mm_s': transfer_speed_mm_s,
                'jaw_opening_deg': jaw_opening_deg, 'version': PROFILE_VERSION}
-    request.update(config=asdict(cfg), retime_source=source_record, timing_profile=profile,
+    # Historical values remain provenance when retiming an old source; new plans omit them.
+    config = {**asdict(cfg), **{name: value for name, value in saved_legacy_parameters(report['config']).items()
+                              if name in report['config']}}
+    request.update(config=config, retime_source=source_record, timing_profile=profile,
                    target_duration_s=duration_s, **cfg.motion_description())
     if (output/'perception_reference.json').is_file():
         reference_file = fingerprint(output/'perception_reference.json')
@@ -52,12 +63,15 @@ def run(source_dir, output, duration_s=90., *, jaw_opening_deg=None,
     if (output/'transfer_reference.json').is_file():
         reference_file = fingerprint(output/'transfer_reference.json')
         request['transfer_reference_file'] = report['transfer_reference_file'] = reference_file
+    if (output/'start_reference.json').is_file():
+        reference_file = fingerprint(output/'start_reference.json')
+        request['start_reference_file'] = report['start_reference_file'] = reference_file
     for key in ('trace_audit', 'transfer_audit', 'motion_audit', 'motion', 'trajectory_file', 'trace_velocity_scale',
                 'spin_audit', 'fast_dynamics_verified', 'fast_execution_summary',
                 'execution_report_file', 'dynamics_validation_file', 'retime_attempts',
                 'downsampling', 'adaptive_trace_nodes_added'):
         report.pop(key, None)
-    report.update(config=asdict(cfg), execution_ready=False, status='building_fixed_path',
+    report.update(config=config, execution_ready=False, status='building_fixed_path',
                   retime_source=source_record, target_duration_s=duration_s, timing_profile=profile,
                   timing_method=TIMING_METHOD,
                   **cfg.motion_description())

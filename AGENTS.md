@@ -113,12 +113,11 @@
 - 区分输入检查、几何可达、完整避碰、动力学与控制执行。`--dry-run`、仅几何模式、窗口显示正常或进程退出码为 0，均不能单独证明轨迹可执行。
 - 不将单区域的仿真结果推广成其他区域、真实相机或实机验证结果；未运行、缺依赖和验证失败都必须如实说明。
 
-现有回归入口如下，按本次改动选择运行；新增模块内测试需补充其实际命令。文档或纯格式修改只需相应静态检查，无需强制执行完整仿真。
+Planning 测试统一放在根目录 `tests/`，不再单独扫描 `planning/`。现有回归入口如下，按本次改动选择运行；新增模块内测试需补充其实际命令。文档或纯格式修改只需相应静态检查，无需强制执行完整仿真。
 
 ```powershell
 $py = ".\.venv\Scripts\python.exe"
-& $py -m unittest discover -s tests -p 'test_*.py' -q
-& $py -m unittest discover -s planning -t . -p 'test_*.py' -q
+& $py -m unittest discover -s tests -t . -p 'test_*.py' -q
 & $py -m pipeline.run --params config/pipeline_outer_front.json --dry-run
 git diff --check
 ```

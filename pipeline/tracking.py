@@ -4,12 +4,12 @@ import json
 from time import perf_counter
 from planning.infrastructure.io import Inputs, ROOT, dump, fingerprint
 from planning.config import (Config, SweepOptions, continuous_path_kind, resolve_pose_angles,
-                             resolve_simple_angles, CHECK_MODES, GEOMETRY_ONLY)
+                             CHECK_MODES, GEOMETRY_ONLY)
 from planning.motion_planning.fixed_path import TIMING_METHOD
 from planning.pipeline import run as plan
 from planning.motion_planning.contract import load_sweep_reference, validate_sweep_contract
-from perception.gingival_line import load_registered_paths
-from perception.frames import camera_world_transform_m
+from perception.registration.paths import load_registered_paths
+from perception.infrastructure.camera_geometry import camera_world_transform_m
 from control.position import execute
 import numpy as np
 
@@ -27,7 +27,7 @@ def run_tracking(registration_dir, jaw='mandibular', path_index=0, offset_mm=1.5
                  sweep_trim_mm=1., duration_s=None, jaw_opening_deg=None,
                  pose_spacing_mm=Config().pose_spacing_mm, speed_profile='local',
                  orientation_audit='strict', transfer_speed_mm_s=150., planning_mode='simple',
-                 simple_angles_deg=(-75., -33.), check_mode='full', perception_result=None,
+                 check_mode='full', perception_result=None,
                  working_segment_radius_mm=1., contact_tolerance_mm=.05, nonworking_clearance_mm=0.,
                  local_angle_search=True):
     if duration_s is not None and (isinstance(duration_s, bool)
@@ -41,13 +41,11 @@ def run_tracking(registration_dir, jaw='mandibular', path_index=0, offset_mm=1.5
     options = SweepOptions(fixed_roll_deg=fixed_roll_deg, trim_mm=sweep_trim_mm)
     if max_orientation_step_deg is None:
         max_orientation_step_deg = Config().max_orientation_step_deg
-    simple_angles_deg = resolve_simple_angles(simple_angles_deg)
     cfg = Config(standoff_mm=offset_mm, speed_mm_s=speed_mm_s, joint_step_rad=joint_step_rad,
                  working_segment_radius_mm=working_segment_radius_mm,
                  contact_tolerance_mm=contact_tolerance_mm, nonworking_clearance_mm=nonworking_clearance_mm,
                  planning_mode=planning_mode, check_mode=check_mode,
                  local_angle_search=local_angle_search,
-                 simple_angle_deg=simple_angles_deg[0], simple_angle2_deg=simple_angles_deg[1],
                  pose_spacing_mm=pose_spacing_mm,
                  speed_profile=speed_profile, orientation_audit=orientation_audit,
                  tilt_deg=tilt_deg, tilt_azimuth_deg=tilt_azimuth_deg, region=region,
@@ -85,11 +83,7 @@ def run_tracking(registration_dir, jaw='mandibular', path_index=0, offset_mm=1.5
         manifest_path = registration_dir.parent/'regions'/'perception_regions.json'
         if not manifest_path.is_file():
             raise ValueError('Tracking requires perception regional output; rerun perception first')
-        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-        name = region
-        if name not in manifest['regions']:
-            raise ValueError(f'Perception did not produce region {region}')
-        prepared = PreparedRegion.load(manifest['regions'][name])
+        prepared = PreparedRegion.load_from_manifest(manifest_path, region)
     prepared.validate(region)
     if prepared.inputs.jaw != jaw or fingerprint(prepared.inputs.scan)['sha256'] != fingerprint(inputs.scan)['sha256']:
         raise ValueError('Tracking registration and perception source scan differ')
@@ -158,50 +152,24 @@ def run_tracking(registration_dir, jaw='mandibular', path_index=0, offset_mm=1.5
                   'trajectory_file': report.get('trajectory_file'),
                   'note': 'Pose and path geometry verified without collision checking; '
                           'replan with check_mode=full before execution'}
-        result.update(coverage_fraction=report['coverage_fraction'],
-                      trace_rotation_max_deg=None,
-                      planning_mode=planning_mode,
-                      region=region,
-                      pose_angles_deg=[cfg.tilt_deg, cfg.tilt_azimuth_deg, fixed_roll_deg],
-                      regional_orientation=report.get('regional_orientation'),
-                      joint_step_rad=joint_step_rad,
-                      pose_spacing_mm=cfg.pose_spacing_mm,
-                      max_orientation_step_deg=cfg.max_orientation_step_deg,
-                      sweep_trim_mm=options.trim_mm,
-                      standoff_mm=cfg.standoff_mm,
-                      target_duration_s=duration_s, original_duration_s=original_duration_s,
-                      source_plan_dir=str(planning_dir.resolve()),
-                      execution_plan_dir=None,
-                      retiming_wall_time_s=0.,
-                      tilt_deg=cfg.tilt_deg, tilt_azimuth_deg=cfg.tilt_azimuth_deg,
-                      path_kind=report['path_kind'],
-                      continuity=continuity,
-                      planning_status=report.get('status'),
-                      planning_wall_time_s=planning_wall_time_s,
-                      planning_substage_times_s=report.get('timings_wall_s', {}),
-                      motion_audit=report.get('motion_audit'),
-                      trace_audit=report.get('trace_audit'),
-                      tracking_setup_wall_time_s=setup_wall_time_s,
-                      execution_wall_time_s=0.,
-                      tracking_wall_time_s=perf_counter()-tracking_started)
-        dump(Path(output_dir)/'tracking_report.json', result)
-        return result
-    retiming_wall_time_s = 0.
-    if duration_s is not None:
-        if (not report.get('fast_dynamics_verified') or abs(trajectory.duration-duration_s) > 1e-6):
-            raise ValueError('Target-duration trajectory has not passed execution validation')
-    _, _, checker = scene
-    execution_started = perf_counter()
-    if headless and report.get('timing_method') == TIMING_METHOD and report.get('fast_dynamics_verified'):
-        result = dict(report['fast_execution_summary'])
-        print('Using the completed headless dynamics run; no second simulation is needed', flush=True)
+        result.update(motion_audit=report.get('motion_audit'), trace_audit=report.get('trace_audit'))
+        execution_wall_time_s = 0.
     else:
-        result = execute(model, data, trajectory, checker, output_dir, headless=headless)
-    execution_wall_time_s = perf_counter() - execution_started
-    if (output_dir/'execution_report.json').is_file():
-        report['execution_report_file'] = fingerprint(output_dir/'execution_report.json')
-        dump(output_dir/'planning_report.json', report)
-    result.update(coverage_fraction=report['coverage_fraction'], dental_collision_validated=result['status']=='completed',
+        if duration_s is not None:
+            if (not report.get('fast_dynamics_verified') or abs(trajectory.duration-duration_s) > 1e-6):
+                raise ValueError('Target-duration trajectory has not passed execution validation')
+        _, _, checker = scene
+        execution_started = perf_counter()
+        if headless and report.get('timing_method') == TIMING_METHOD and report.get('fast_dynamics_verified'):
+            result = dict(report['fast_execution_summary'])
+            print('Using the completed headless dynamics run; no second simulation is needed', flush=True)
+        else:
+            result = execute(model, data, trajectory, checker, output_dir, headless=headless)
+        execution_wall_time_s = perf_counter() - execution_started
+        if (output_dir/'execution_report.json').is_file():
+            report['execution_report_file'] = fingerprint(output_dir/'execution_report.json')
+            dump(output_dir/'planning_report.json', report)
+    result.update(coverage_fraction=report['coverage_fraction'], dental_collision_validated=not geometry_only and result['status']=='completed',
                   trace_rotation_max_deg=result['max_rotation_error_deg'],
                   planning_mode=planning_mode,
                   region=region,
@@ -214,8 +182,8 @@ def run_tracking(registration_dir, jaw='mandibular', path_index=0, offset_mm=1.5
                   standoff_mm=cfg.standoff_mm,
                   target_duration_s=duration_s, original_duration_s=original_duration_s,
                   source_plan_dir=str(planning_dir.resolve()),
-                  execution_plan_dir=str(output_dir.resolve()),
-                  retiming_wall_time_s=retiming_wall_time_s,
+                  execution_plan_dir=None if geometry_only else str(output_dir.resolve()),
+                  retiming_wall_time_s=0.,
                   tilt_deg=cfg.tilt_deg, tilt_azimuth_deg=cfg.tilt_azimuth_deg,
                   path_kind=report['path_kind'],
                   continuity=continuity,

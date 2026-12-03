@@ -1,5 +1,6 @@
 # Asset provenance uses byte-level hashes; preserve original line endings.
 assets/** -text
+config/ur7e_realsense_handeyecalibration_eye_on_hand.yaml -text
 
 # Published trajectory snapshots contain byte-level provenance hashes.
 outputs/developer_handoff_20261116/** -text

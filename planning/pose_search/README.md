@@ -3,6 +3,9 @@
 `pose_search` consumes a continuous path emitted by `perception.regions` and selects one connected IK branch.
 It does not fit, split, trim or connect gingival curves.
 
+`regional.py` owns the shared regional-fixed/local-surface orientation policies;
+`constraints.py` owns pose construction and `continuous.py` owns connected IK search.
+
 The supported pose tuple is:
 
 ```text

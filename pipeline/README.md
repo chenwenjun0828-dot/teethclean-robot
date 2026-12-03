@@ -9,7 +9,7 @@
 3. `planning.pipeline.run` 完成固定姿态、IK 分支、碰撞检查、进场/退出运动连接、关节样条和动力学审计。
 4. `control.position.execute` 执行已验证的轨迹并记录跟踪误差和碰撞状态。
 
-阶段适配器位于 `pipeline/stages/`，完整流程默认通过 `pipeline.run` 调用。
+`pipeline.run` 直接调用感知入口，再通过 `pipeline.tracking` 衔接规划与位置控制。
 
 ## 当前运行
 

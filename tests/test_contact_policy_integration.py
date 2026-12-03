@@ -211,8 +211,8 @@ class InitialNodeCollisionSearchTests(unittest.TestCase):
     def test_impossible_nominal_probe_skips_whole_path_construction(self):
         from types import SimpleNamespace
         from planning.pose_search.continuous import SweepFailure
-        from planning.simple import solve_sweep
-        from planning.test_sweep import build_reference, straight_geometry
+        from planning.pose_search.regional import solve_sweep
+        from tests.test_sweep import build_reference, straight_geometry
         cfg = Config()
         path = build_reference(straight_geometry(), cfg, SweepOptions(), 1.)
         robot = SimpleNamespace(home=np.zeros(6), solutions=lambda pose: [np.zeros(6)])
@@ -223,8 +223,8 @@ class InitialNodeCollisionSearchTests(unittest.TestCase):
         search.assert_not_called()
 
     def test_local_search_can_stop_after_common_candidates_fail(self):
-        from planning.test_simple import SimplePlanningTests
-        from planning.simple import solve_sweep
+        from tests.test_simple import SimplePlanningTests
+        from planning.pose_search.regional import solve_sweep
         from planning.pose_search.continuous import SweepFailure
         fixture = SimplePlanningTests()
         fixture.setUp()
@@ -242,8 +242,8 @@ class InitialNodeCollisionSearchTests(unittest.TestCase):
         self.assertNotIn('checking local corrections', output.getvalue())
 
     def test_probe_stops_after_one_branch_but_whole_path_keeps_all_branches(self):
-        from planning.test_simple import SimplePlanningTests
-        from planning.simple import solve_sweep
+        from tests.test_simple import SimplePlanningTests
+        from planning.pose_search.regional import solve_sweep
         from planning.pose_search.continuous import whole_path_search
         fixture = SimplePlanningTests(); fixture.setUp()
         robot, checker = fixture.fake_scene(lambda position, delta: True)
@@ -261,8 +261,8 @@ class InitialNodeCollisionSearchTests(unittest.TestCase):
         self.assertEqual(len(selected), len(parameters))
 
     def test_dense_infeasible_layer_stops_before_downstream_node_checks(self):
-        from planning.test_simple import SimplePlanningTests
-        from planning.simple import solve_sweep
+        from tests.test_simple import SimplePlanningTests
+        from planning.pose_search.regional import solve_sweep
         from planning.pose_search.continuous import whole_path_search, SweepFailure
         fixture = SimplePlanningTests(); fixture.setUp()
         parameters = fixture.path.samples(.001)

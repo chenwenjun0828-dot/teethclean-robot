@@ -1,10 +1,9 @@
 """Perception-owned region names and curve construction parameters."""
 from dataclasses import dataclass, asdict
 import numpy as np
+from perception.regions.names import REGION_ORDER
 
 
-REGION_ORDER = ('outer_left', 'outer_front', 'outer_right',
-                'inner_right', 'inner_front', 'inner_left')
 REGIONS = REGION_ORDER
 
 

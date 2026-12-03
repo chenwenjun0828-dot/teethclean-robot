@@ -324,6 +324,42 @@ class CollisionChecker:
         return Check(True, minimum, '', working_minimum, contact_verified)
 
 
+class SelfCollisionChecker(CollisionChecker):
+    """Robot/tool self contacts using the unchanged MuJoCo masks and proxies.
+
+    No dental clearance or self separation distance is certified. Reuse the
+    authoritative sampled joint-edge traversal without constructing tooth BVHs.
+    """
+    mode = 'self_collision'
+
+    def __init__(self, robot):
+        self.robot, self.model = robot, robot.model
+        self.calls, self.cache = 0, {}
+        self.contact_policy = None
+        self.dental_transforms = {
+            jaw: body_transform(robot.model, robot.data, jaw)
+            for jaw in ('mandibular', 'maxillary')}
+
+    def check(self, q, clearance_m=0.):
+        key = np.asarray(q, float).tobytes()
+        if key in self.cache:
+            return self.cache[key]
+        self.robot.fk(q, full=True)
+        self.calls += 1
+        data = self.robot.verify_data
+        result = Check(True, float('inf'), '')
+        for contact in data.contact[:data.ncon]:
+            geoms = (int(contact.geom1), int(contact.geom2))
+            bodies = [self.model.body(int(self.model.geom_bodyid[g])).name or '' for g in geoms]
+            if all(name.startswith('ur_') for name in bodies):
+                pair = ' / '.join(f'{body}:{self.model.geom(g).name or g}'
+                                  for body, g in zip(bodies, geoms))
+                result = Check(False, float(contact.dist), pair)
+                break
+        self.cache[key] = result
+        return result
+
+
 class NoCollisionChecker:
     """Geometry-only stand-in: same call surface, no collision query at all.
 

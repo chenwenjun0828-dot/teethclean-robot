@@ -13,7 +13,7 @@ import numpy as np
 
 from control.hardware.trajectory_contract import (JointTrajectory, SCHEMA, UNITS, UR_JOINTS,
     UR_MAPPING, execution_blockers, joint_order, load_bundle, sha256, write_json)
-from control.hardware.ros_export import (sample_grid, source_gates, interpolation_audit)
+from control.hardware.ros_export import (sample_grid, source_gates, interpolation_audit, _ControllerView)
 from control.hardware.ros_runner import (IDENTITY, LIMITS, ROS_FIELDS, STREAMS, deployment_errors,
                                          run, state_fault)
 from control.hardware.ros1_trajectory import (Ros1TrajectoryBackend, fill_goal, matrix_quaternion,
@@ -161,6 +161,21 @@ class RosHardwareTests(unittest.TestCase):
         for x, expected in zip(curve.sample(.642)[:3], (s['q'], s['dq']/2, s['ddq']/4)):
             np.testing.assert_allclose(x, expected, atol=1e-9)
 
+    def test_stopped_waypoint_audit_uses_its_emitted_nanosecond_clock(self):
+        record = make_record()
+        record['phases'][0]['end_s'] = .02
+        record['points'] = [dict(record['points'][0], time_from_start=t, positions=[q]*6)
+                            for t, q in ((0., 0.), (.01, .01), (.02, 0.))]
+        curve = JointTrajectory(record)
+        boundary = .0100000004
+        source = SimpleNamespace(times=np.array([0., boundary, .0200000004]),
+                                 sample=lambda t: {'phase': 'retreat'})
+        # A 0.4 ns reference-clock offset can produce a false nonzero acceleration.
+        self.assertGreater(np.max(abs(curve.sample(boundary)[2])), 1e-5)
+        view = _ControllerView(source, curve, list(range(6)), 1., {})
+        for field in ('dq', 'ddq'):
+            np.testing.assert_allclose(view.sample(boundary)[field], 0., atol=1e-12)
+
     def test_interior_bulge_is_detected(self):
         r = make_record()
         r['points'].insert(1, copy.deepcopy(r['points'][0]))
@@ -177,6 +192,7 @@ class RosHardwareTests(unittest.TestCase):
              'interpolation_position_mm': .1, 'interpolation_angle_deg': 1.})
         self.assertFalse(audit['passed'])
         self.assertGreater(audit['source_position_error_mm'], .1)
+        self.assertGreaterEqual(audit['tcp_angular_speed_bound_deg_s'], np.degrees(6.))
 
     def test_reject_nonfinite_and_nonmonotonic(self):
         for key, value in (('time_from_start', 0.), ('positions', [float('nan')]*6),

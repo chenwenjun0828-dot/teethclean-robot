@@ -1,7 +1,8 @@
 """Build and independently validate the initial timed planning result."""
 from planning.infrastructure.trajectory import Trajectory
 from planning.infrastructure.io import dump, fingerprint
-from .audit import audit_trace, audit_motion
+from .audit import audit_trace
+from planning.infrastructure.audit import audit_motion
 
 GEOMETRY_ONLY_STATUS = 'geometry_only_verified'
 
@@ -51,8 +52,8 @@ def validate(output, plan, report, robot, checker, cfg):
                       all_selected_teeth_have_motion=all(r['retained_length_mm'] > 0 for r in report['per_tooth'].values()),
                       all_selected_meet_coverage=all(r['retained_length_mm']/max(r['source_length_mm'], 1e-12)
                           >= cfg.min_tooth_coverage for r in report['per_tooth'].values()))
-        if geometry_only:
-            report.update(check_mode=cfg.check_mode, collision_checking_enabled=False,
+        if geometry_only or cfg.self_collision_only:
+            report.update(check_mode=cfg.check_mode, collision_checking_enabled=not geometry_only,
                           minimum_clearance_mm=None,
                           minimum_free_space_clearance_mm=None,
                           clearance_measured=False)
@@ -63,6 +64,14 @@ def validate(output, plan, report, robot, checker, cfg):
                           clearance_measured=True)
         if not report['all_selected_teeth_have_motion'] or not report['all_selected_meet_coverage']:
             raise RuntimeError('Fixed trajectory does not meet the selected teeth coverage requirement')
+        if cfg.self_collision_only:
+            report.update(status='self_collision_verified', execution_ready=False,
+                          hardware_execution_ready=False, fast_dynamics_verified=False,
+                          geometry_verified=True, self_collision_verified=True,
+                          collision_scope='robot_self', dental_clearance_verified=False)
+            dump(output/'planning_report.json', report)
+            print('Self-collision and geometry/rate audits passed; dental clearance and dynamics unverified', flush=True)
+            return plan, report
         if geometry_only:
             # Reachability only: never claim execution readiness without a
             # clearance certificate and a dynamics run.

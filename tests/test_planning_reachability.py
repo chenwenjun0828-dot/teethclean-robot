@@ -14,7 +14,7 @@ from planning.pose_search.continuous import whole_path_search
 from planning.infrastructure.transfer import initial_approach
 from planning.infrastructure.trajectory import Trajectory
 from planning.motion_planning.fixed_path import build
-from planning.infrastructure.audit import audit_trace
+from planning.motion_planning.audit import audit_trace
 from pipeline.simulation import create_simulation
 from planning.infrastructure.robot import Robot
 
@@ -64,7 +64,7 @@ class MountAndPoseTests(unittest.TestCase):
         end = robot.home+.01
         checker = SimpleNamespace(check=lambda *args: SimpleNamespace(valid=True, pair=''),
                                   edge=lambda *args: SimpleNamespace(valid=True, pair=''))
-        result = initial_approach(robot,checker,Config(),end,np.array([0,0,1]))
+        result = initial_approach(robot,checker,Config(),end)
         self.assertEqual(result['retreat_mm'],0)
         self.assertEqual(result['segments'][0][0],'transfer')
 
@@ -73,10 +73,8 @@ class MountAndPoseTests(unittest.TestCase):
         robot = Robot(model, data)
         checker = SimpleNamespace(check=lambda *args: SimpleNamespace(valid=False, pair='blocked'),
                                   edge=lambda *args: SimpleNamespace(valid=False, pair='blocked'))
-        with self.assertRaisesRegex(RuntimeError, 'straight_transfer'), \
-                patch('planning.infrastructure.transfer.search_transfer') as search:
-            initial_approach(robot, checker, Config(), robot.home+.01, np.array([0, 0, 1]))
-        search.assert_not_called()
+        with self.assertRaisesRegex(RuntimeError, 'straight_transfer'):
+            initial_approach(robot, checker, Config(), robot.home+.01)
 
 
 class ContinuousMotionTests(unittest.TestCase):
@@ -106,7 +104,7 @@ class ContinuousMotionTests(unittest.TestCase):
             np.testing.assert_allclose(plan.mount_position_m,loaded.mount_position_m)
 
     def test_free_transfer_uses_configured_cartesian_speed(self):
-        from planning.test_fixed_path import CartesianRobot
+        from tests.test_fixed_path import CartesianRobot
         robot = CartesianRobot()
         cfg = dict(joint_speed_rad_s=2.2, joint_accel_rad_s2=12., orientation_speed_deg_s=200.)
         q = [[0., 0.], [.5, 0.], [.501, 0.]]
@@ -132,7 +130,7 @@ class ContinuousMotionTests(unittest.TestCase):
             Trajectory(plan.times,plan.joints,plan.phases,plan.teeth,plan.joint_names,coefficients)
 
     def test_audit_detects_bowed_interpolant_when_waypoints_are_on_curve(self):
-        from planning.test_sweep import SweepAuditTests
+        from tests.test_sweep import SweepAuditTests
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             reference, source, _ = SweepAuditTests().setup_reference(path)

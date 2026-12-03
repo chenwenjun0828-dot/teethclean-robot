@@ -17,7 +17,7 @@ World gravity is transformed into scan coordinates, independently of tangents.
 Source reachability and whole-path candidates use this same pose
 contract. The motion audit separately reconstructs the expected shaft axis.
 
-With `Config.planning_mode='simple'`, `planning.simple` fixes one regional
+With `Config.planning_mode='simple'`, `planning.pose_search.regional` fixes one regional
 frame at an actual principal-source sample near the cumulative arc midpoint.
 The same fixed-Z/fixed-Y/tool-X tuple defines the nominal rotation. Prefer a constant
 rotation, then a common bounded correction, then local corrections. Each angle

@@ -10,7 +10,7 @@ import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from perception.frames import scan_to_camera_true_mm, camera_points_to_world_m
+from perception.infrastructure.camera_geometry import scan_to_camera_true_mm, camera_points_to_world_m
 from pipeline.oral import (JawOpening, JawSettings, MouthOpening, MouthSettings,
                            load_jaw_settings as load_settings,
                            save_jaw_settings as save_settings, jaw_overrides as with_overrides)

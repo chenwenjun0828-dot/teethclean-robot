@@ -3,8 +3,8 @@
 The pipeline owns orchestration and stage lifecycle only. Perception produces a
 registered gingival topology, planning converts that topology into a validated
 joint trajectory, and control executes the trajectory with collision and
-tracking guards. Stage adapters in `pipeline/stages` expose the same operations
-for isolated simulation debugging.
+tracking guards. `pipeline.run` calls the perception entry directly, then uses
+`pipeline.tracking` to connect the prepared region to planning and control.
 
 The persistent output contract is `pipeline_report.json` plus stage-owned
 artifacts. `--no-output` uses the same stage calls with a temporary workspace;

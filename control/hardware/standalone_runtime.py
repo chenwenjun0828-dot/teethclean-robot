@@ -104,25 +104,72 @@ def portable_filename(name):
             name != 'deployment.json')
 
 
-def standalone_source_gate(curve, report, config):
+def standalone_source_gate(curve, report, config, *, allow_self_collision=False):
     """A separate, explicit hardware policy; source facts remain immutable."""
     policy = config.get('execution_policy', {})
     mode = policy.get('mode', 'full')
     if mode == 'full':
-        return execution_blockers(curve, report)
+        return execution_blockers(curve, report)+orientation_motion_blockers(curve, report)
     if mode != 'geometry_only':
         return ['execution_policy.unsupported_mode']
     blockers = []
     if policy.get('acknowledge_unverified_motion') is not True:
         blockers.append('execution_policy.acknowledge_unverified_motion')
-    if curve.record['source'].get('check_mode') != 'geometry_only':
+    source_mode = curve.record['source'].get('check_mode')
+    if source_mode != 'geometry_only' and not (allow_self_collision and source_mode == 'self_collision'):
         blockers.append('execution_policy.geometry_only_source_required')
+    if source_mode == 'self_collision':
+        audit = report.get('ros_motion_audit') or {}
+        if not (audit.get('passed') is True and audit.get('actual_time_interpolant') is True
+                and audit.get('self_collision_verified') is True
+                and audit.get('collision_scope') == 'robot_self' and audit.get('samples', 0) > 0):
+            blockers.append('self_collision_export_audit_missing_or_failed')
+    if curve.record['source'].get('arm_posture', 'any') == 'elbow_up':
+        posture = (report.get('ros_motion_audit') or {}).get('arm_posture_audit') or {}
+        margin = posture.get('minimum_elbow_height_margin_mm')
+        if not (posture.get('mode') == 'elbow_up' and posture.get('verified') is True
+                and posture.get('samples', 0) > 0
+                and isinstance(margin, (int, float)) and np.isfinite(margin) and margin > 0.):
+            blockers.append('elbow_up_export_audit_missing_or_failed')
     if report.get('interpolation_audit', {}).get('passed') is not True:
         blockers.append('interpolation_audit_failed')
+    blockers.extend(orientation_motion_blockers(curve, report))
     # Missing full checks are permitted; a known failed export audit is not.
     for name in ('trace_audit', 'transfer_audit'):
         if report.get(name) is not None and report[name].get('passed') is not True:
             blockers.append(name+'_failed')
+    return blockers
+
+
+def orientation_motion_blockers(curve, report):
+    """Requested orientation/motion proofs apply to full and diagnostic packs."""
+    blockers = []
+    source = curve.record['source']
+    if source.get('orientation_policy', 'fixed') == 'bounded_wrist':
+        trace = report.get('trace_audit') or {}
+        deviation = trace.get('nominal_deviation_deg')
+        budget = source.get('orientation_deviation_deg')
+        if not (trace.get('orientation_policy') == 'bounded_wrist'
+                and trace.get('orientation_enforced') is True
+                and trace.get('nominal_envelope_passed') is True
+                and isinstance(budget, (int, float)) and np.isfinite(budget) and 0 < budget <= 5.
+                and trace.get('nominal_deviation_limit_deg') == budget
+                and isinstance(deviation, (int, float)) and np.isfinite(deviation) and deviation <= budget+1e-6):
+            blockers.append('bounded_orientation_export_audit_missing_or_failed')
+    for key, report_key, value_key, strict in (
+            ('joint_span_limit_deg', 'span_limit_deg', 'span_deg', False),
+            ('joint_travel_limit_deg', 'strict_travel_limit_deg', 'total_travel_deg', True)):
+        if source.get(key) is None:
+            continue
+        motion = (report.get('ros_motion_audit') or {}).get('joint_motion_audit') or {}
+        values = np.asarray(motion.get(value_key, []), float)
+        limit = source[key]
+        valid = (motion.get('enabled') is True and motion.get('passed') is True
+                 and motion.get('scope') == 'complete_cycle' and motion.get(report_key) == limit
+                 and isinstance(limit, (int, float)) and np.isfinite(limit) and limit > 0
+                 and values.shape == (6,) and np.isfinite(values).all())
+        if not valid or (np.any(values >= limit-1e-8) if strict else np.any(values > limit+1e-8)):
+            blockers.append(key+'_export_audit_missing_or_failed')
     return blockers
 
 

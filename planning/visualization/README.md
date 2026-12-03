@@ -1,5 +1,13 @@
 # 交互式洁治器姿态查看器
 
+查看器和区域规划统一提供三种姿态模式：**区域固定**（`simple`）、**局部牙面**
+（`local_surface`）、**局部严格**（`continuous`）。局部牙面在不可行时允许三个角度
+分别在请求值 ±5° 内修正；局部严格保持原请求角度，不自动修正。两者都使用每个位置
+的当地牙面参考系，完整规划仍采用相同的碰撞和动力学验收。
+
+额外的腕部偏好姿态策略已退役；旧调整朝向产物不能直接回放、重计时或重新导出，
+需用上述模式之一在新目录重新规划。独立明文 JSON 几何回放仍可使用。
+
 在项目根目录启动，自动打开浏览器，无需 Node.js 或联网下载网页依赖：
 
 ```powershell
@@ -13,7 +21,9 @@
 ```
 
 命令行可覆盖文件，例如追加 `--perception-result <感知目录>`、`--model-scope both` 或 `--port 8766`。
-该文件设置启动时的初始姿态，页面调节不会自动改写 config。
+该文件使用新 `20261130_162655` session，显示双颌并恢复拍摄关节角；
+页面调节不会自动改写 config。原生场景也已更新牙模位姿，机器人仍使用其 home。
+该参数文件不能再叠加 `--jaw-opening-deg`，需要合成张口时使用第一条无 session 命令。
 
 ## 真机 Session 选参与规划
 
@@ -22,14 +32,15 @@
 ```powershell
 $py = ".\.venv\Scripts\python.exe"
 & $py -m planning.visualization.pose_angles `
-  --perception-session assets/perception/sessions/20261113_220209 `
+  --perception-session assets/perception/sessions/20261130_162655 `
   --session-camera-frame color_optical --jaw mandibular --region outer_front `
   --model-scope both
 ```
 
 页面与规划使用同一套 session 场景加载，恢复双颌实测位置和拍摄关节角。
 Session 输入不能与 `--perception-result` 或 `--jaw-opening-deg` 混用；
-相机解释在启动时固定，切换解释需要重启。`color_optical` 仍是待现场核实的解释，结果仅用于仿真。
+相机解释在启动时固定，切换解释需要重启。新批次已发布 optical 链，
+不会再按旧包重解释；归档现场 TF 和标定精度仍未独立验证，结果仅用于仿真。
 
 1. 调节三个角度、离面距离和姿态模式，用路径位置滑块检查沿线姿态。
 2. 设置沿线/进出场速度，高级参数可调整姿态采样间距和逐位置微调。
@@ -48,13 +59,17 @@ Session 输入不能与 `--perception-result` 或 `--jaw-opening-deg` 混用；
 `plan/` 内现有规划产物。导出的规划配置可用 `python -m planning --params <文件> --out <新目录>` 复现，
 不同于工具栏的单点姿态 JSON。页面重载可读取本服务最近任务，服务重启不恢复历史任务。
 
+导出的规划配置使用 `export_geometry_only=false`，因此会进入姿态与 IK 规划；
+可达性检查仍由 `check_mode="geometry_only"` 选择。旧任务配置重新运行前，
+仅将顶层 `geometry_only` 键迁移为 `export_geometry_only`，保留 `check_mode` 的值。
+
 完整通过要求现有 `load_verified` 检查成功；session 显式张口角覆盖仍会被拒绝。
 所有结果保留 `robot_execution_allowed=false`，本服务不连接或驱动真机。
 
 回归入口：
 
 ```powershell
-& $py -m unittest planning.test_interactive_planning planning.test_pose_angles planning.test_view tests.test_perception_session tests.test_planning_parameters -q
+& $py -m unittest tests.test_interactive_planning tests.test_pose_angles tests.test_view tests.test_perception_session tests.test_planning_parameters -q
 # 已有 Playwright 的 Node 环境下，先启动上面的 session 服务
 node planning/tools/check_interactive_planning.cjs http://127.0.0.1:8765/ outputs/interactive_planning/browser_checks
 ```
@@ -95,7 +110,7 @@ node planning/tools/check_interactive_planning.cjs http://127.0.0.1:8765/ output
 ## 用于规划
 
 滑块通过本地 Python 接口调用 `planning.pose_search.constraints.target_at`，
-区域固定与局部牙面模式复用 `planning.simple.orient_reference`，工具网格以实际 MuJoCo TCP 为旋转中心。
+区域固定与局部牙面模式复用 `planning.pose_search.regional.orient_reference`，工具网格以实际 MuJoCo TCP 为旋转中心。
 复制的三角度可直接用于：
 
 ```powershell
@@ -108,7 +123,7 @@ node planning/tools/check_interactive_planning.cjs http://127.0.0.1:8765/ output
 
 滑块姿态预览显示**未做碰撞修正的请求姿态**，该预览本身不求 IK、不验收碰撞或动力学。
 `simple` 和 `local_surface` 的完整规划可能采用 ±5° 修正；局部模式的修正相对每个位置的牙面参考系。
-`continuous` 严格保持请求角度。应再用 `python -m planning.view --plan <目录>` 回放实际结果。
+`continuous` 严格保持请求角度。应再用 `python -m planning.visualization.view --plan <目录>` 回放实际结果。
 牙面选点只用于比较局部姿态，不会改写感知路径，其局部法线也不等于区域拟合平面。
 选点后复制的角度在区域固定规划中仍按区域参考系解释，需回到路径模式核对。
 导出 JSON 标记 `preview_only=true`、`execution_ready=false`，不能作为控制模块的轨迹输入。

@@ -1,22 +1,23 @@
 """Adapt the collaborator's ordered six-region snapshot to the common contract."""
 from dataclasses import asdict
+from copy import deepcopy
 from pathlib import Path
 import numpy as np
 import open3d as o3d
 from scipy.spatial import cKDTree
 from scipy.interpolate import BSpline
 
-from perception.regional_paths import load_regional_paths
-from perception.tooth_segmentation import load_prediction, clean_instances
+from perception.regions.sources import load_regional_paths
 from .config import REGION_ORDER
 from .geometry import Geometry, Stroke, fit_curve
 from .surface import surface_plane
 from .io import fingerprint, unit
 from .continuous import SweepPath
 from .config import continuous_path_kind
+from .preprocessing import preprocess_regions
 
 
-def build_regional_geometry(dataset, inputs, cfg):
+def build_regional_geometry(dataset, inputs, cfg, *, preprocessing=None):
     dataset = load_regional_paths(dataset) if isinstance(dataset, (str, Path)) else dataset
     if dataset.jaw != inputs.jaw or fingerprint(inputs.scan)['sha256'] != dataset.metadata['mesh_sha256']:
         raise ValueError('Regional paths do not belong to the requested scan/jaw')
@@ -24,30 +25,23 @@ def build_regional_geometry(dataset, inputs, cfg):
     chain = next((c for c in dataset.chains if c.region == name), None)
     if chain is None:
         raise ValueError(f'No prepared source for region {cfg.region}')
-    mesh = o3d.io.read_triangle_mesh(str(inputs.scan))
-    v, f = np.asarray(mesh.vertices)*.001, np.asarray(mesh.triangles)
-    raw, _, _ = load_prediction(inputs.prediction, inputs.scan, v*1000, f)
-    labels, instances = clean_instances(v*1000, f, raw)
-    triangles = v[f]
-    centers = triangles.mean(axis=1)
-    cross = np.cross(triangles[:, 1]-triangles[:, 0], triangles[:, 2]-triangles[:, 0])
-    lengths = np.linalg.norm(cross, axis=1)
-    face_normals = cross/np.maximum(lengths[:, None], 1e-20)
-    cloud_ids = np.flatnonzero((labels > 0) & (lengths > 1e-14))
+    shared = preprocess_regions(inputs, dataset) if preprocessing is None else preprocessing
+    if shared.dataset is not dataset:
+        raise ValueError('Regional preprocessing belongs to a different dataset')
+    if (Path(shared.sources['scan']['path']) != Path(inputs.scan).resolve()
+            or Path(shared.sources['prediction']['path']).parent != Path(inputs.prediction).resolve()):
+        raise ValueError('Regional preprocessing belongs to different scan/prediction inputs')
+    shared.validate_sources()
+    v, f, labels = shared.vertices_m, shared.faces, shared.labels
+    centers, face_normals, lengths = shared.centers, shared.face_normals, shared.lengths
+    cloud_ids, arch_fit, scene = shared.cloud_ids, shared.arch_fit, shared.scene
     points, tangents, parameters, curve = fit_curve(
         chain.scan_points_mm*.001, cfg.fit_tolerance_mm*.001, cfg.spacing_mm*.001)
-    distance, nearest = cKDTree(centers[cloud_ids]).query(points)
+    distance, nearest = shared.nearest_faces.query(points)
     assigned = labels[cloud_ids[nearest]]
-    scene = o3d.t.geometry.RaycastingScene(nthreads=1)
-    scene.add_triangles(o3d.t.geometry.TriangleMesh.from_legacy(mesh))
     source_distances = scene.compute_distance(o3d.core.Tensor(chain.scan_points_mm.astype(np.float32))).numpy()
     if source_distances.max() > .35:
         raise ValueError('Frozen regional source is more than 0.35 mm from its scan surface')
-    nearest_mesh = scene.compute_closest_points(o3d.core.Tensor((points*1000).astype(np.float32)))['primitive_ids'].numpy().astype(int)
-    normals = face_normals[nearest_mesh]
-    arch_points = np.vstack([c.scan_points_mm[:, [0, 2]] for c in dataset.chains])*.001
-    arch_fit = np.linalg.lstsq(np.c_[2*arch_points, np.ones(len(arch_points))],
-                              np.sum(arch_points**2, axis=1), rcond=None)[0]
     planes = {}
     for tooth in dict.fromkeys(map(int, assigned)):
         line = points[assigned == tooth]
@@ -88,21 +82,16 @@ def build_regional_geometry(dataset, inputs, cfg):
               'region': cfg.region, 'source_region': name, 'region_names': list(REGION_ORDER),
               'regions': {cfg.region: teeth}, 'selected_teeth': teeth,
               'preserve_stroke_order': True, 'config': asdict(cfg), 'curves': [curve],
-              'instances': instances, 'source_gaps_preserved': True, 'omitted_source_chains': [],
-              'source_metadata': dataset.metadata,
+              'instances': deepcopy(shared.instances), 'source_gaps_preserved': True, 'omitted_source_chains': [],
+              'source_metadata': deepcopy(dataset.metadata),
               'source_surface_max_distance_mm': float(source_distances.max()),
               'assignment_max_distance_mm': float(distance.max()*1000),
               'assignment_beyond_support_count': int((distance > cfg.assignment_max_distance_mm*.001).sum()),
               'tooth_id_convention': 'Nearest CrossTooth instance for orientation support; not certified FDI',
-              'inputs': {'scan': fingerprint(inputs.scan),
-                         'prediction': fingerprint(inputs.prediction/'prediction.npz')},
+              'inputs': deepcopy(shared.report_sources),
               'strokes': [{'id': s.id, 'curve_id': s.curve_id, 'tooth': s.tooth,
                            'region': s.region, 'length_mm': s.length_mm,
                            'samples': len(s.points)} for s in strokes]}
-    if dataset.metadata.get('dataset_dir'):
-        folder = Path(dataset.metadata['dataset_dir'])
-        report['inputs'].update({name: fingerprint(folder/name) for name in (
-            'metadata.json', 'regional_chain_candidates_camera_mm.csv', 'T_camera_scan.txt')})
     lookup = {'points_scan_m': points, 'tooth_id': assigned, 'distance_mm': distance*1000,
               'nearest_source_face_id': cloud_ids[nearest], 'curve_id': np.zeros(len(points), int),
               'cloud_scan_m': centers[cloud_ids], 'cloud_tooth_id': labels[cloud_ids]}

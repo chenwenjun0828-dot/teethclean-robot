@@ -3,8 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 import numpy as np
 import open3d as o3d
-from ..frames import validate_transform
-from ..global_camera import make_cloud
+from perception.infrastructure.camera_geometry import validate_transform
+from perception.infrastructure.io import make_cloud
+from perception.infrastructure.polylines import read_xyz
 from .registration_math import robust_rigid_transform
 
 
@@ -34,13 +35,7 @@ def load_scan_cloud(mesh_paths,voxel_mm=0.0,allow_point_cloud=False):
 
 
 def load_line_csv(path):
-    data=np.genfromtxt(path,delimiter=",",names=True,dtype=float,encoding="utf-8-sig")
-    if not {"x","y","z"}.issubset(data.dtype.names or ()):
-        raise ValueError(f"Reference line requires x,y,z columns: {path}")
-    points=np.column_stack([np.atleast_1d(data[key]) for key in ("x","y","z")])
-    if not len(points) or not np.isfinite(points).all():
-        raise ValueError("Reference line must contain finite points")
-    return points
+    return read_xyz(path, minimum_points=1)
 
 
 def coarse_from_landmarks(source,target,minimum_points=6,reject_mm=2.0):

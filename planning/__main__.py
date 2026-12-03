@@ -10,12 +10,12 @@ import tempfile
 
 import numpy as np
 
-from .infrastructure.io import Inputs, dump, ROOT
+from .infrastructure.io import Inputs, dump
 from .config import (Config, SweepOptions, REGIONS, PLANNING_MODES, CHECK_MODES,
                      GEOMETRY_ONLY, resolve_pose_angles)
 from .pipeline import run
 from perception.regions import PreparedRegion, prepare_region
-from perception.session import CAMERA_FRAMES, DEFAULT_SESSION_CAMERA_FRAME
+from perception.sessions import CAMERA_FRAMES, DEFAULT_SESSION_CAMERA_FRAME
 from perception.regions.result import resolve_regional_dataset, validate_region_inputs
 from pipeline.oral import jaw_overrides, load_jaw_settings
 from pipeline.contracts import OutputPolicy
@@ -31,8 +31,6 @@ def build_argparser() -> argparse.ArgumentParser:
                         help='simple: regional fixed frame; local_surface: follow local tooth surface with +/-5 degree corrections; continuous: strict local angles')
     parser.add_argument('--local-angle-search', action=argparse.BooleanOptionalAction, default=True,
                         help='Allow per-position bounded corrections after common angle candidates fail')
-    parser.add_argument('--simple-angles-deg', type=float, nargs=2, default=(-75., -33.),
-                        metavar=('TANGENT', 'LOCAL_Y'), help=argparse.SUPPRESS)
     parser.add_argument('--pose-angles-deg', type=float, nargs=3, metavar=('ANGLE', 'AZIMUTH', 'FLIP'),
                         help='Fixed gravity-Z angle, fixed (inward-normal cross Z) azimuth, tool-X flip (degrees)')
     parser.add_argument('--out', type=Path, required=False)
@@ -51,12 +49,13 @@ def build_argparser() -> argparse.ArgumentParser:
     parser.add_argument('--world-from-scan', type=Path)
     parser.add_argument('--jaw-opening-deg', type=float,
                         help='Set the lower-jaw opening angle in degrees (default: oral_settings.py)')
-    parser.add_argument('--geometry-only', action=argparse.BooleanOptionalAction, default=False,
+    parser.add_argument('--export-geometry-only', action=argparse.BooleanOptionalAction, default=False,
                         help='Stop after geometry export (no pose search, IK, timing or collision)')
     parser.add_argument('--check-mode', choices=CHECK_MODES, default='full',
                         help='full: plan with collision checking (default); '
                              'geometry_only: plan without any collision query to test whether the '
-                             'pose/path geometry is reachable. Never execution-ready')
+                             'pose/path geometry is reachable; self_collision: robot/tool self contacts only. '
+                             'Both partial modes are never execution-ready')
     parser.add_argument('--sweep-trim-mm', type=float, default=1.)
     parser.add_argument('--flip-deg', '--fixed-roll-deg', dest='fixed_roll_deg', type=float, help='Flip about tool +X, in degrees')
     parser.add_argument('--motion-mode', choices=['non-contact', 'contact'])
@@ -86,6 +85,15 @@ def build_argparser() -> argparse.ArgumentParser:
                         help='Diagnostic mode records orientation error without rejecting the simulation')
     parser.add_argument('--speed-mm-s', type=float, default=1., help='Cleaning TCP speed cap in mm/s')
     parser.add_argument('--transfer-speed-mm-s', type=float, default=150., help='Entry/exit TCP speed cap in mm/s')
+    parser.add_argument('--start-mode', choices=('capture', 'front_center'), default='capture',
+                        help='front_center: retained outer_front arc midpoint plus outward start offset')
+    parser.add_argument('--start-offset-mm', type=float, default=100.)
+    parser.add_argument('--arm-posture', choices=('any', 'elbow_up'), default='any',
+                        help='elbow_up: elbow stays above both shoulder and wrist against gravity')
+    parser.add_argument('--joint-span-limit-deg', type=float, help='Per-axis complete-cycle range cap')
+    parser.add_argument('--joint-travel-limit-deg', type=float, help='Strict per-axis complete-cycle total travel cap')
+    parser.add_argument('--return-mode', choices=('straight_tcp', 'joint_home'), default='straight_tcp',
+                        help='Return to exact home joints by straight TCP motion or stopped joint quintic')
     parser.add_argument('--headless', action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument('--no-output', action='store_true', help='Run using an ephemeral workspace without saving artifacts')
     parser.add_argument('--save-output', dest='no_output', action='store_false', default=False,
@@ -105,14 +113,14 @@ def main(argv=None):
         parser.error(str(error))
     if args.execute and (args.no_output or args.dry_run):
         parser.error('--execute requires a persistent planning output')
-    if args.geometry_only and args.execute:
-        parser.error('Cannot execute geometry-only output')
-    if args.check_mode == GEOMETRY_ONLY and args.execute:
-        parser.error('--check-mode geometry_only never produces an executable plan; '
-                     'its trajectory only verifies pose/path reachability')
-    if args.check_mode == GEOMETRY_ONLY and args.geometry_only:
+    if args.export_geometry_only and args.execute:
+        parser.error('Cannot execute geometry export output')
+    if args.check_mode != 'full' and args.execute:
+        parser.error(f'--check-mode {args.check_mode} never produces an executable plan; '
+                     'use full collision and dynamics validation before execution')
+    if args.check_mode == GEOMETRY_ONLY and args.export_geometry_only:
         parser.error('--check-mode geometry_only plans poses and joints; it cannot be combined '
-                     'with --geometry-only, which stops before pose search')
+                     'with --export-geometry-only, which stops before pose search')
     if not args.no_output and not args.dry_run and args.out is None:
         parser.error('--out is required unless --no-output or --dry-run is used')
     if args.out is not None and args.out.exists() and any(args.out.iterdir()):
@@ -139,7 +147,7 @@ def main(argv=None):
                 raise ValueError('--perception-session cannot be combined with other perception inputs')
             if args.jaw_opening_deg is not None:
                 raise ValueError('--perception-session supplies measured jaw poses; do not override --jaw-opening-deg')
-            from perception.session import load_session_region
+            from perception.sessions import load_session_region
             session_region = load_session_region(args.perception_session, args.jaw, args.region,
                                                  camera_frame=args.session_camera_frame)
             prepared = session_region.prepared
@@ -166,10 +174,13 @@ def main(argv=None):
                      nonworking_clearance_mm=args.nonworking_clearance_mm,
                      planning_mode=args.planning_mode, check_mode=args.check_mode,
                      local_angle_search=args.local_angle_search,
-                     simple_angle_deg=args.simple_angles_deg[0], simple_angle2_deg=args.simple_angles_deg[1],
                      pose_spacing_mm=args.pose_spacing_mm,
                      speed_profile=args.speed_profile, orientation_audit=args.orientation_audit,
                      speed_mm_s=args.speed_mm_s, transfer_speed_mm_s=args.transfer_speed_mm_s,
+                     return_mode=args.return_mode, start_mode=args.start_mode,
+                     start_offset_mm=args.start_offset_mm, arm_posture=args.arm_posture,
+                     joint_span_limit_deg=args.joint_span_limit_deg,
+                     joint_travel_limit_deg=args.joint_travel_limit_deg,
                      joint_speed_rad_s=2.2 if args.duration is not None else Config().joint_speed_rad_s,
                      joint_accel_rad_s2=12. if args.duration is not None else Config().joint_accel_rad_s2,
                      orientation_speed_deg_s=200. if args.duration is not None else Config().orientation_speed_deg_s,
@@ -213,13 +224,13 @@ def main(argv=None):
             prepared = prepare_region(inputs, cfg, options, world_from_scan=world, regional_dataset=dataset)
         if args.no_output:
             with tempfile.TemporaryDirectory(prefix='dental_planning_') as directory:
-                _, plan, report, scene = run(prepared, Path(directory), cfg, args.geometry_only,
+                _, plan, report, scene = run(prepared, Path(directory), cfg, args.export_geometry_only,
                                              mount, world, options,
                                              model_data=session_scene,
                                              jaw_opening_deg=jaw_settings.opening_deg, duration_s=args.duration,
                                              session_info=session_info)
         else:
-            _, plan, report, scene = run(prepared, args.out, cfg, args.geometry_only,
+            _, plan, report, scene = run(prepared, args.out, cfg, args.export_geometry_only,
                                          mount, world, options,
                                          model_data=session_scene,
                                          jaw_opening_deg=jaw_settings.opening_deg, duration_s=args.duration,
@@ -244,7 +255,7 @@ def main(argv=None):
         if args.check_mode == GEOMETRY_ONLY:
             # 0 means "the geometry check ran and passed"; the trajectory is not executable.
             return 0 if report.get('status') == 'geometry_only_verified' else 2
-        return 0 if args.geometry_only or plan is not None else 2
+        return 0 if args.export_geometry_only or plan is not None else 2
     except (ValueError, RuntimeError, OSError) as error:
         if args.out is not None and args.out.exists() and not args.no_output:
             dump(args.out / 'failure.json', {'status': 'failed', 'error': str(error)})

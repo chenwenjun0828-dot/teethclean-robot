@@ -110,17 +110,23 @@ class MotionTests(unittest.TestCase):
         vertices, _ = mesh_from_geom(model, geom)
         world_vertices = vertices@data.geom_xmat[geom].reshape(3, 3).T+data.geom_xpos[geom]
         local = (world_vertices-data.xpos[body])@body_rotation*1000
-        ring = np.unique(np.round(local[(local[:, 2]>30)&(local[:, 2]<50)&(local[:, 0]<0)], 5), axis=0)
+        # The new straight grip is 25--45 mm behind its distal tip. Its two
+        # equal radial singular values identify the shaft independently of XML.
+        distal_z = local[:, 2].max()
+        ring = local[(local[:, 2] > distal_z-45) & (local[:, 2] < distal_z-25)]
         _, singular, basis = np.linalg.svd(ring-ring.mean(0), full_matrices=False)
-        axial = basis[-1]*np.sign(basis[-1, 2])
+        axial = basis[0]*np.sign(basis[0, 2])
         actual = body_rotation.T@data.site_xmat[site].reshape(3, 3)
-        self.assertLess(singular[-1], .001)
+        self.assertAlmostEqual(singular[1]/singular[2], 1., delta=1e-5)
         self.assertGreater(actual[:, 0]@axial, 1-1e-10)
         self.assertLess(actual[0, 1], -.9)
-        self.assertGreater(actual[2, 1], .3)
+        self.assertAlmostEqual(actual[2, 1], 0., places=10)
         np.testing.assert_allclose(actual[:, 2], [0, -1, 0], atol=1e-10)
         np.testing.assert_allclose(np.cross(actual[:, 0], actual[:, 1]), actual[:, 2], atol=1e-12)
-        np.testing.assert_allclose(model.site_pos[site], [-.001155821, .000026541, .123973109], atol=1e-12)
+        # A bent distal tip lies on the declared radial side of the shaft.
+        shaft_center = (ring.min(0)+ring.max(0))/2
+        bend = model.site_pos[site]*1000-shaft_center
+        self.assertGreater(bend@actual[:, 1], 6.)
         self.assertLess(np.linalg.norm(world_vertices-data.site_xpos[site], axis=1).min(), 1e-7)
 
     def test_old_distal_tip_frame_plan_is_rejected(self):
@@ -163,20 +169,6 @@ class MotionTests(unittest.TestCase):
     def test_invalid_serialized_trajectory_rejected(self):
         with self.assertRaises(ValueError):
             Trajectory([0, 0], np.zeros((2, 6)), ['trace'], [1], self.robot.joint_names)
-
-    def test_transfer_search_routes_around_obstacle_and_rejects_blocked_goal(self):
-        from planning.infrastructure.transfer import search_transfer
-        def clear(a, b):
-            d = b-a
-            t = np.clip(-np.dot(a, d)/max(np.dot(d, d), 1e-12), 0., 1.)
-            return np.linalg.norm(a+t*d) > .3
-        start, goal = np.array([-.8, 0.]), np.array([.8, 0.])
-        path = search_transfer(start, goal, [-1., -1.], [1., 1.], clear)
-        self.assertIsNotNone(path)
-        np.testing.assert_array_equal(path[0], start)
-        np.testing.assert_array_equal(path[-1], goal)
-        self.assertTrue(all(clear(a, b) for a, b in zip(path[:-1], path[1:])))
-        self.assertIsNone(search_transfer(start, np.zeros(2), [-1., -1.], [1., 1.], clear))
 
     def test_triangle_collision_detects_surface_intersection(self):
         mesh = bvh(np.array([[-1, -1, 0], [1, -1, 0], [0, 1, 0]]), [[0, 1, 2]])

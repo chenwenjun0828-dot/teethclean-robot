@@ -1,11 +1,12 @@
 {
-  "perception_result": null,
+  "perception_session": "assets/perception/sessions/20261130_162655",
+  "session_camera_frame": "color_optical",
+  "jaw": "mandibular",
   "region": "outer_front",
   "planning_mode": "simple",
   "pose_angles_deg": [6.37, 13.26, -0.4],
-  "jaw_opening_deg": 20.0,
   "standoff_mm": 1.8,
-  "model_scope": "mandibular",
+  "model_scope": "both",
   "port": 8765,
   "no_browser": false
 }

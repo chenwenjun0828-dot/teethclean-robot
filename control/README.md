@@ -33,11 +33,17 @@ ROS 1 UR7e saved-trajectory export, read-only checks and protected action execut
 also live under `control/hardware/`. See [hardware setup](hardware/README.md).
 Simulation readiness does not authorize hardware motion.
 
-The standalone two-file workstation delivery is in
+The standalone workstation delivery is in
 `control/employment/2026_11_16/`. Its developer-approved geometry replay policy
 is separate from the original project CLI, which retains full execution gates.
-The current JSON contains only joint names and timed joint points. The paired
+The current JSON contains only joint names and timed joint points. The generic
 script uses the workstation's existing ROS 1/MoveIt environment, with defaults
 `manipulator`, `base_link` and `tool0`. No TCP reference or deployment dictionary
 is embedded. This minimal delivery omits the protected backend's TCP/force/watchdog
 monitoring; see the hardware README for startup, speed limits and start/stop commands.
+One script selects any compatible trajectory path via `--trajectory`, without
+SHA256 binding or validation. The 1/2/3 mm JSON files remain separate inputs.
+The approved extension can first align the configured tip link to the JSON start
+along a MoveIt Cartesian path, then execute the saved curve after confirmed
+arrival and stopping. Space terminates either stage. This online alignment has
+Mock coverage only; the existing MuJoCo JSON replay does not validate it.

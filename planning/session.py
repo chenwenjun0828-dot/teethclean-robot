@@ -6,9 +6,13 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-from perception.session import (CAMERA_FRAME_VERSION, DEFAULT_SESSION_CAMERA_FRAME,
-                                load_session_region, load_session_robot_observation,
-                                load_session_scan_transform_chain)
+from perception.sessions import (
+    OPTICAL_CAMERA_FRAME_VERSION,
+    DEFAULT_SESSION_CAMERA_FRAME,
+    load_session_region,
+    load_session_robot_observation,
+    load_session_scan_transform_chain,
+)
 from planning.infrastructure.io import fingerprint, validate_transform
 from pipeline.simulation import (DENTAL_MODEL_PATH, apply_dental_transforms,
                                  body_transform, create_simulation)
@@ -55,7 +59,7 @@ def _session_record(session_region, world_from_controller_base, world_tooth_tran
         'position_unit': 'm',
         'frame_adapter_version': FRAME_ADAPTER_VERSION,
         'camera_frame': session_region.metadata['camera_frame'],
-        'camera_frame_version': CAMERA_FRAME_VERSION,
+        'camera_frame_version': session_region.metadata['camera_frame_version'],
         'camera_frame_status': session_region.metadata['interpretation_status'],
         'T_ur_base_controller_base_m': _rz_pi(),
         'T_world_controller_base_m': world_from_controller_base,
@@ -136,20 +140,18 @@ def rebuild_session_simulation(session_info, *, jaw_settings=None,
     if session_info.get('frame_adapter_version') != FRAME_ADAPTER_VERSION:
         raise ValueError('Planning output uses an obsolete session base-frame adapter; replan it')
     version = session_info.get('camera_frame_version')
-    if version is None:
-        if session_info.get('camera_frame', 'declared') != 'declared':
-            raise ValueError('Legacy session output cannot select a camera frame interpretation')
-        camera_frame = 'declared'
-    else:
-        if version != CAMERA_FRAME_VERSION:
-            raise ValueError('Unsupported session camera frame interpretation version')
-        camera_frame = session_info['camera_frame']
+    if (version != OPTICAL_CAMERA_FRAME_VERSION
+            or session_info.get('camera_frame') != DEFAULT_SESSION_CAMERA_FRAME):
+        raise ValueError('Retired session camera frame/version; regenerate with an explicit optical publication')
+    camera_frame = DEFAULT_SESSION_CAMERA_FRAME
     root = Path(session_info['session_root'])
     result = build_session_simulation(
         root, session_info['jaw'], session_info['region'],
         jaw_settings=jaw_settings, robot_mount_position_m=robot_mount_position_m,
         camera_frame=camera_frame)
     _, _, _, world_from_controller_base, _, rebuilt_info = result
+    if rebuilt_info['camera_frame_version'] != version:
+        raise ValueError('Session camera frame publication version changed since planning')
     saved = validate_transform(session_info['T_world_controller_base_m'])
     if not np.allclose(world_from_controller_base, saved, atol=1e-10, rtol=0):
         raise ValueError('controller_base anchor changed since session planning')
@@ -159,8 +161,6 @@ def rebuild_session_simulation(session_info, *, jaw_settings=None,
     for key in ('jaw_scan_transforms_controller_base_m', 'jaw_transforms_world_m',
                 'jaw_scan_transforms_published_controller_base_m', 'jaw_scan_transform_chain_m',
                 'jaw_effective_transform_chain_m', 'jaw_published_transform_chain_m'):
-        if version is None and key not in session_info:
-            continue
         saved_matrices = session_info.get(key, {})
         actual_matrices = rebuilt_info[key]
         if saved_matrices.keys() != actual_matrices.keys():
@@ -176,9 +176,8 @@ def rebuild_session_simulation(session_info, *, jaw_settings=None,
                 if saved_value.shape != (4, 4) or not np.allclose(
                         saved_value, actual_value, atol=1e-10, rtol=0):
                     raise ValueError(f'Session transform changed: {key}/{jaw}')
-    if version is not None:
-        if session_info.get('source_files') != rebuilt_info['source_files']:
-            raise ValueError('Session source fingerprints changed since planning')
-        if session_info.get('camera_frame_status') != rebuilt_info['camera_frame_status']:
-            raise ValueError('Session camera frame status changed since planning')
+    if session_info.get('source_files') != rebuilt_info['source_files']:
+        raise ValueError('Session source fingerprints changed since planning')
+    if session_info.get('camera_frame_status') != rebuilt_info['camera_frame_status']:
+        raise ValueError('Session camera frame status changed since planning')
     return result

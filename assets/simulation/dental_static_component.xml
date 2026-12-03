@@ -23,16 +23,17 @@
         <geom name="dental_chair_visual" type="mesh" mesh="chair_mesh"
           rgba="0.55 0.72 0.82 1" contype="0" conaffinity="0"/>
       </body>
-      <!-- Turn both jaws around their shared bite centre (scan Y = 10 mm).
-           The original pose put maxillary below mandibular in world Z. -->
-      <body name="teeth_root" pos="0.303957707326 -1.315007576439 1.248000638011"
-        quat="-0.049374446982 0.020527299993 0.435547442843 0.898576217676">
+      <!-- Session 20261130_162655, hand-eye 30; metres, current controller-base anchor.
+           Lower scan is the root; upper retains its independently measured pose. -->
+      <body name="teeth_root" pos="1.26039316795504 -0.683438294027698 0.91765377616463"
+        quat="0.877170956436643 0.473753389762425 0.00643574585940448 -0.0780219203036519">
         <include file="mouth_opening_body.xml"/>
         <body name="mandibular">
           <geom name="mandibular_visual" type="mesh" mesh="mandibular_mesh"
             material="mandibular_material" rgba="1 1 1 1" contype="1" conaffinity="1"/>
         </body>
-        <body name="maxillary">
+        <body name="maxillary" pos="0.00425445821270221 0.022616986470736 0.0147914334506086"
+          quat="0.967830251639796 -0.244069881939303 -0.0294320781082887 0.0535560409217496">
           <geom name="maxillary_visual" type="mesh" mesh="maxillary_mesh"
             material="maxillary_material" rgba="1 1 1 1" contype="1" conaffinity="1"/>
         </body>

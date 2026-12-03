@@ -1,9 +1,9 @@
 # 区域规划统一保留交互查看器的三种姿态模式
 
-- 状态：待审核
+- 状态：已实施；规划回归通过，下游存在已复现的基线失败
 - 日期：2026-12-02
 - 问题与目标：交互查看器已经仅提供区域固定、局部牙面、局部严格三种模式，但规划后端还允许 bounded_wrist 额外改变请求姿态。统一区域规划的公开姿态选择与查看器，退役额外腕部偏好姿态优化。
-- 审核记录：用户在本会话明确选择“保留三种姿态模式：区域固定、局部牙面、局部严格，收窄其他姿态策略”。这是方案的需求依据；本方案尚待开发者明确批准，不沿用上一份冗余清理方案的批准。
+- 审核记录：本会话负责本次任务的用户于 2026-12-02 阅读方案后明确回复“好的，只保留这三种姿态规划模式”。据此批准本文的三模式收窄、bounded_wrist 退役及相关迁移/验收范围；本次不实施其他兼容入口收窄。
 
 ## 1. 当前行为与证据
 
@@ -98,3 +98,31 @@ git diff --check
 主要兼容性影响是 bounded_wrist 旧规划产物不再由当前区域规划工具加载，必须用三种模式之一在新目录重新规划；原文件不改动。原先只有额外腕部姿态调整才能通过的场景，局部严格模式可能不可行，必须明确失败，不能自动切换模式或放宽约束。
 
 失败时仅反向撤回本次补丁，保留已有未提交修改与历史产物；不使用整库 reset/restore。临时文件只存仓库外，不建立平行实现或源码备份目录。若环境再次拒绝任务临时目录清理，报告实际保留路径，不改用其他机制绕过拒绝。
+
+## 9. 实施与验证记录（2026-12-02）
+
+已退役额外姿态生成与独立朝向参考：删除 pose_search/wrist.py、motion_planning/orientation.py；移除其 Config/CLI 参数、IK 分发、腕部偏好种子、朝向产物生成/拷贝/加载和额外预算审计。区域规划仍仅有 simple、local_surface、continuous 三项，三种模式及相关关节/碰撞约束的原有计算未改动。本次涉及的生产源码相对实施前工作区净减少 179 行（含注释和空行）。
+
+新增 contract.validate_pose_artifacts 统一检查 request、report、geometry 配置及产物目录，避免旧 bounded_wrist 被当成 fixed。参考加载、执行加载、重计时、预览和新导出链均拒绝退役策略/参考；额外补齐 planning_results.actual_tcp_path 的同一检查，属于已批准的旧产物预览拒绝范围。旧 fixed 元数据仅在 from_saved 中规范化；新 Python/CLI/JSON 不再提供三个专属参数。历史硬件包 source gates 及关节范围/累计转动保护继续保留。
+
+实际检查与结果：
+
+| 验证 | 结果 |
+| --- | --- |
+| 新退役回归的实施前运行 | 5 项测试按预期失败，检出了原代码仍接受额外参数/策略及缺少旧产物拒绝的问题 |
+| `.\.venv\Scripts\python.exe -B -m unittest planning.test_bounded_wrist -q` | 9 项通过；保留 3 项关节绕转测试与 1 项历史硬件保护测试，将 5 项已退役实现测试替换为 5 项新请求/旧产物回归 |
+| `.\.venv\Scripts\python.exe -B -m unittest discover -s planning -t . -p 'test_*.py' -q` | 189 项通过，61.322 s |
+| 第 7 节六个 tests 模块的回归命令 | 运行 136 项，tests.test_working_contact.LoadedContactSupportRegressionTests 的 2 项测试共 7 处断言失败；其他测试未报告失败，见下述基线对照 |
+| 实施前模块隔离对照 | 使用仓库外备份及 import finder 加载本次修改前的 planning 模块，运行上述 LoadedContactSupportRegressionTests；2 项测试同样出现 7 处断言失败，无 error。未回写项目源码、配置或资产 |
+| 真实 session 查看器服务验证 | 用当前 planning_pose_angles.json 对应 session 在临时端口启动服务：页面和 /api/scene 返回 200、HTML 恰好三个模式按钮；三种 /api/pose 结果与各自规划目标在 1e-12 容差内一致；额外模式返回 400；execution_ready=false。验证后关闭服务，未启动规划任务或实机执行 |
+| `.\.venv\Scripts\python.exe -B -m pipeline.run --params config/pipeline_outer_front.json --dry-run` | 通过；仅输入和参数检查 |
+| `git diff --check` | 通过 |
+| 仓库外 AST 对照 | 从实施前候选生成、起点选择、plan_sweep、audit_trace 中移除被退役分支后，剩余语法树与实施后完全一致；Python 语法检查通过 |
+
+基线失败详情：历史接触夹具使用旧注册矩阵、旧关节状态及固定的工具安装补偿；6 个旧状态目前均在非工作部位发生 ur_end_scaler_geom / mandibular 碰撞，第 7 处失败为原超额穿透案例未得到 contact_verified。此次没有修改相关碰撞实现、模型/标定资产、测试夹具、阈值或预期。已确认本次修改前同样失败；精确的旧夹具/当前资产适配问题需要另行调查，不能用放宽碰撞保护修复。
+
+说明文档已同步至 planning/README.md、ARCHITECTURE.md、visualization/README.md 和 config/README.md。已有其他开发者的未提交修改与感知目录迁移保持原样，无新增依赖。本次代码未单独提交，以免将同文件原有的未提交工作一并提交。
+
+未进行新的端到端完整规划、跨区域验收或实机验证。保留的诊断模式及历史硬件保护只沿用已有语义。完整规划回归和服务/API 验证不能代表当前接触夹具已通过或真机允许执行。
+
+临时备份清理限制：已验证绝对路径属于系统临时目录后，自动审批仍拒绝本任务备份目录的清理，仅返回 `blocked by policy`。`C:/Users/Administrator/AppData/Local/Temp/planning_three_modes_20261202_37o8v_8n` 因此保留在仓库外；没有把备份或一次性诊断源码加入仓库，也未换用其他机制绕过拒绝。

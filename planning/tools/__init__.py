@@ -1,1 +1,1 @@
-"""Planning visualisation and report inspection helpers."""
+"""Reusable planning experiments and browser regression tools."""

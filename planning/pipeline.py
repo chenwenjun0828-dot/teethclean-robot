@@ -5,7 +5,7 @@ from time import perf_counter
 import numpy as np
 from planning.infrastructure.io import ROOT, dump, fingerprint, body_transform, validate_transform
 from planning.infrastructure.robot import Robot
-from planning.infrastructure.collision import CollisionChecker, NoCollisionChecker
+from planning.infrastructure.collision import CollisionChecker, NoCollisionChecker, SelfCollisionChecker
 from planning.infrastructure.mount import apply_mount_position
 from pipeline.oral import jaw_overrides, load_jaw_settings
 from .config import Config, SweepOptions, continuous_path_kind
@@ -14,7 +14,7 @@ from .motion_planning.continuous import plan_sweep
 from .motion_planning.validation import validate
 
 
-def run(inputs, output, cfg=None, geometry_only=False, mount_position_m=None,
+def run(inputs, output, cfg=None, export_geometry_only=False, mount_position_m=None,
         world_from_scan=None, sweep_options=None, model_data=None, jaw_opening_deg=None,
         duration_s=None, session_info=None):
     from pipeline.simulation import create_simulation, DENTAL_MODEL_PATH
@@ -31,22 +31,20 @@ def run(inputs, output, cfg=None, geometry_only=False, mount_position_m=None,
     output = Path(output).resolve()
     if output.exists() and any(output.iterdir()): raise ValueError('Use a new empty output directory')
     output.mkdir(parents=True, exist_ok=True)
-    request = {'inputs': asdict(inputs), 'config': asdict(cfg), 'planner': 'planning', 'region': cfg.region,
-               'planning_mode': cfg.planning_mode, 'check_mode': cfg.check_mode,
-               'jaw_opening_deg': jaw_settings.opening_deg, 'target_duration_s': duration_s,
-               **cfg.motion_description(),
+    metadata = {'planner': 'planning', 'region': cfg.region, 'config': asdict(cfg),
+                'planning_mode': cfg.planning_mode, 'check_mode': cfg.check_mode,
+                'jaw_opening_deg': jaw_settings.opening_deg, **cfg.motion_description()}
+    request = {**metadata, 'inputs': asdict(inputs), 'target_duration_s': duration_s,
                'scene': fingerprint(DENTAL_MODEL_PATH),
                'robot_model': fingerprint(ROOT/'assets/simulation/robot/ur7e_with_tool.xml'),
                'oral_settings': fingerprint(ROOT/'config/oral_settings.py')}
     if session_info is not None:
         request['perception_session'] = session_info
+    request.update(path_kind=continuous_path_kind(cfg.region), sweep_options=asdict(sweep_options))
     dump(output/'request.json', request)
-    if sweep_options is not None:
-        request.update(path_kind=continuous_path_kind(cfg.region), sweep_options=asdict(sweep_options))
-        dump(output/'request.json', request)
     geometry_started = perf_counter()
     geometry = replace(prepared.geometry, report={**prepared.geometry.report,
-        'perception_config': prepared.geometry.report['config'], 'config': asdict(cfg)})
+        'perception_config': prepared.geometry.report['config'], 'config': metadata['config'].copy()})
     lookup = prepared.lookup
     geometry.save(output)
     np.savez_compressed(output/'tooth_lookup.npz', **lookup)
@@ -57,15 +55,12 @@ def run(inputs, output, cfg=None, geometry_only=False, mount_position_m=None,
     geometry_wall_time_s = perf_counter() - geometry_started
     print(f'Geometry: {len(geometry.strokes)} {cfg.region} strokes; planes '+
           str({t: {'valid': p['valid'], 'rms_mm': p.get('rms_mm')} for t,p in geometry.planes.items()}), flush=True)
-    if geometry_only:
-        report = {'status': 'geometry_only', 'execution_ready': False, 'planner': 'planning',
+    if export_geometry_only:
+        report = {**metadata, 'config': metadata['config'].copy(),
+                  'status': 'geometry_only', 'execution_ready': False,
                   'geometry_owner': 'perception',
-                  'planning_mode': cfg.planning_mode, 'check_mode': cfg.check_mode,
                   'collision_checking_enabled': not cfg.geometry_only,
-                  'region': cfg.region, 'jaw_opening_deg': jaw_settings.opening_deg,
-                  'config': asdict(cfg), 'timings_wall_s': {
-                      'geometry_import_s': geometry_wall_time_s},
-                  **cfg.motion_description()}
+                  'timings_wall_s': {'geometry_import_s': geometry_wall_time_s}}
         if session_info is not None:
             report['perception_session'] = session_info
         dump(output/'planning_report.json', report)
@@ -88,6 +83,9 @@ def run(inputs, output, cfg=None, geometry_only=False, mount_position_m=None,
         checker = NoCollisionChecker(robot)
         print('Collision checking disabled (check_mode=geometry_only): '
               'poses, IK connectivity and path geometry only', flush=True)
+    elif cfg.self_collision_only:
+        checker = SelfCollisionChecker(robot)
+        print('Checking MuJoCo robot/tool self contacts; dental clearance and dynamics unverified', flush=True)
     else:
         contact_policy = cfg.tool_contact_policy()
         collision_options = {'contact_policy': contact_policy} if contact_policy is not None else {}
@@ -103,9 +101,6 @@ def run(inputs, output, cfg=None, geometry_only=False, mount_position_m=None,
                               reference=prepared.reference)
     report['geometry_owner'] = 'perception'
     report['perception_reference_file'] = request['perception_reference_file']
-    report['jaw_opening_deg'] = jaw_settings.opening_deg
-    report['check_mode'] = cfg.check_mode
-    report['collision_checking_enabled'] = not cfg.geometry_only
     report['collision_queries'] = checker.calls
     if session_info is not None:
         report['perception_session'] = session_info
@@ -116,6 +111,7 @@ def run(inputs, output, cfg=None, geometry_only=False, mount_position_m=None,
     motion_planning_wall_time_s = perf_counter() - motion_planning_started
     validation_started = perf_counter()
     plan, report = validate(output, plan, report, robot, checker, cfg)
+    report['collision_queries'] = checker.calls
     report['timings_wall_s'] = {
         'geometry_import_s': geometry_wall_time_s,
         'planning_setup_s': planning_setup_wall_time_s,

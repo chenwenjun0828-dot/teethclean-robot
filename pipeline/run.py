@@ -10,7 +10,7 @@ import sys
 import tempfile
 from time import perf_counter
 
-from perception.global_camera import load_config
+from perception.registration.config import load_config
 from perception.workflow import perceive_gingival_line
 from perception.registration import resolve_registration_method
 from pipeline.tracking import DEFAULT_JOINT_STEP_RAD, run_tracking, GEOMETRY_ONLY_STATUS
@@ -19,7 +19,7 @@ from pipeline.oral import (MouthOpening, load_mouth_settings, mouth_overrides,
                             load_jaw_settings, jaw_overrides)
 from pipeline.contracts import OutputPolicy
 from planning.config import (Config, SweepOptions, REGIONS, PLANNING_MODES, CHECK_MODES,
-                             GEOMETRY_ONLY, resolve_pose_angles, resolve_simple_angles)
+                             GEOMETRY_ONLY, resolve_pose_angles)
 
 
 def run_pipeline(jaw='mandibular', scan=None, config_path=None, output_dir=None,
@@ -34,7 +34,7 @@ def run_pipeline(jaw='mandibular', scan=None, config_path=None, output_dir=None,
                  sweep_trim_mm=1., duration_s=None,
                  pose_spacing_mm=Config().pose_spacing_mm, speed_profile='local',
                  orientation_audit='strict', transfer_speed_mm_s=150., planning_mode='simple',
-                 simple_angles_deg=(-75., -33.), check_mode='full',
+                 check_mode='full',
                  regional_dataset=None, prediction_dir=None,
                  working_segment_radius_mm=1., contact_tolerance_mm=.05, nonworking_clearance_mm=0.,
                  local_angle_search=True):
@@ -51,13 +51,11 @@ def run_pipeline(jaw='mandibular', scan=None, config_path=None, output_dir=None,
         fixed_roll_deg=fixed_roll_deg)
     orientation_step = (Config().max_orientation_step_deg if max_orientation_step_deg is None
                         else max_orientation_step_deg)
-    simple_angles_deg = resolve_simple_angles(simple_angles_deg)
     planning_config = Config(joint_step_rad=joint_step_rad, tilt_deg=tilt_deg, tilt_azimuth_deg=tilt_azimuth_deg,
            working_segment_radius_mm=working_segment_radius_mm,
            contact_tolerance_mm=contact_tolerance_mm, nonworking_clearance_mm=nonworking_clearance_mm,
            planning_mode=planning_mode, check_mode=check_mode,
            local_angle_search=local_angle_search,
-           simple_angle_deg=simple_angles_deg[0], simple_angle2_deg=simple_angles_deg[1],
            pose_spacing_mm=pose_spacing_mm,
            speed_profile=speed_profile, orientation_audit=orientation_audit,
            transfer_speed_mm_s=transfer_speed_mm_s,
@@ -127,7 +125,7 @@ def run_pipeline(jaw='mandibular', scan=None, config_path=None, output_dir=None,
                 duration_s=duration_s, pose_spacing_mm=pose_spacing_mm,
                 speed_profile=speed_profile, orientation_audit=orientation_audit,
                 transfer_speed_mm_s=transfer_speed_mm_s, planning_mode=planning_mode,
-                simple_angles_deg=simple_angles_deg, check_mode=check_mode,
+                check_mode=check_mode,
                 regional_dataset=regional_dataset, prediction_dir=prediction_dir,
                 working_segment_radius_mm=working_segment_radius_mm,
                 contact_tolerance_mm=contact_tolerance_mm, nonworking_clearance_mm=nonworking_clearance_mm,
@@ -223,7 +221,7 @@ def run_pipeline(jaw='mandibular', scan=None, config_path=None, output_dir=None,
                                 pose_spacing_mm=pose_spacing_mm,
                                 speed_profile=speed_profile, orientation_audit=orientation_audit,
                                 transfer_speed_mm_s=transfer_speed_mm_s, planning_mode=planning_mode,
-                                simple_angles_deg=simple_angles_deg, check_mode=check_mode,
+                                check_mode=check_mode,
                                 perception_result=perception,
                                 working_segment_radius_mm=working_segment_radius_mm,
                                 contact_tolerance_mm=contact_tolerance_mm, nonworking_clearance_mm=nonworking_clearance_mm,
@@ -317,8 +315,6 @@ def build_argparser():
                         help='simple: regional fixed frame; local_surface: follow local tooth surface with +/-5 degree corrections; continuous: strict local angles')
     parser.add_argument('--local-angle-search', action=argparse.BooleanOptionalAction, default=True,
                         help='Allow per-position bounded corrections after common angle candidates fail')
-    parser.add_argument('--simple-angles-deg', type=float, nargs=2, default=(-75., -33.),
-                        metavar=('TANGENT', 'LOCAL_Y'), help=argparse.SUPPRESS)
     parser.add_argument('--check-mode', choices=CHECK_MODES, default='full',
                         help='full: plan and execute with mesh collision checking (default); '
                              'geometry_only: plan poses and paths without any collision query, to test '
@@ -412,7 +408,6 @@ def main(argv=None):
                               working_segment_radius_mm=args.working_segment_radius_mm,
                               contact_tolerance_mm=args.contact_tolerance_mm,
                               nonworking_clearance_mm=args.nonworking_clearance_mm,
-                              simple_angles_deg=args.simple_angles_deg,
                               check_mode=args.check_mode,
                               regional_dataset=args.regional_dataset,
                               prediction_dir=args.prediction_dir,

@@ -6,8 +6,8 @@ from pathlib import Path
 
 import numpy as np
 
-from ..frames import validate_transform
-from ..global_camera import file_hash, load_capture, write_json
+from perception.infrastructure.camera_geometry import validate_transform
+from perception.infrastructure.io import file_hash, load_capture, write_json
 from .registration_math import transform_points
 
 

@@ -1,5 +1,20 @@
 # Hardware Interface
 
+Explicit bounded-wrist sources retain their orientation policy/budget and optional
+complete-cycle joint range/travel limits in export provenance. Export snapshots
+include the adjusted orientation reference. The controller quintic is checked
+against both the adjusted reference and original 5-degree envelope, and its actual
+polynomial range/total variation is audited independently. Diagnostic plain-pack
+requires the matching export proofs. These offline checks retain all existing
+hardware restrictions and do not provide dental/environment or dynamics clearance.
+
+Offline exports retain `source.arm_posture` (`any` for legacy sources). An explicit
+`elbow_up` plan is checked again on the controller quintic interpolant; its
+`ros_motion_audit.arm_posture_audit` records the sampled minimum elbow height.
+The diagnostic plain-pack gate requires that audit when the source requests
+`elbow_up`. This does not authorize hardware motion or replace collision/dynamics
+verification.
+
 Controllers depend on `HardwareBackend`, which exposes lifecycle, state and
 wrench reads, joint commands, and an emergency stop. `MockHardwareBackend`
 supports deterministic tests; `MujocoHardwareBackend` adapts a simulation;
@@ -101,23 +116,25 @@ python3 -m control.hardware execute --trajectory /data/export/trajectory.json --
 当前源为 geometry_only、相机解释未实测且硬件禁止。允许诊断导出/核对，execute 在构造 ROS 后端前拒绝。
 上句指项目原 CLI。以下独立交付使用开发者另行授权的几何回放策略。
 
-### 当前交付：MoveIt 两文件
+### 当前交付：MoveIt 通用脚本
 
 `control/employment/2026_11_16/` 当前使用已批准的精简 MoveIt 客户端：
 
-- `trajectory.json`：全部 16006 点，顶层仅有 `joint_names/points`；位置 rad、速度 rad/s、加速度 rad/s²、时间 s。
+- `trajectory.json`：当前使用最终确认的 `scaler_1116.STL` 和更新后的 TCP，离面 1 mm，共 16126 点，顶层仅有 `joint_names/points`；位置 rad、速度 rad/s、加速度 rad/s²、时间 s。姿态角为 `35/-20/15°`，完整往返约 126.030 s；生成时不检查碰撞，未运行真机。记录位于 `outputs/scaler_1116_delivery_20261116/`。
 - `ur7e_saved_trajectory_executor.py`：控制逻辑与少量默认选项，不包含 TCP/阶段/审计数组，也没有 `SITE_DEPLOYMENT` 或 `PLAIN_REFERENCE`。
 
 不再需要逐项填写上一版完整部署参数。默认沿用旧 json2real 的 `manipulator / base_link / tool0`，
 分别可由 `--group / --base-frame / --tip-frame` 覆盖。机器人 IP 由现场驱动配置，脚本不连接机器人 IP。
-脚本只保留一个与 JSON 配对的 SHA256 字符串；修改轨迹后须重新核验并构建。
+脚本不绑定 JSON、不验证轨迹或脚本 SHA256，通过 `--trajectory` 选择任意路径/文件名的兼容六关节 JSON。
+通用 MoveIt 脚本可选 `--sample-points N`，按原总时长均匀生成包含首末点的 N 个 q/dq/ddq 采样点后发送；默认使用所有原始点，JSON 不变。采样使用原五次插值，再应用速度倍率。稀疏点之间重新插值可能改变路径，原完整轨迹的插值审计不再直接适用；报告明确记录原始点数、实际点数和采样方式。直接 JSON 对比重放入口为 `python -m planning.visualization.json_replay --trajectory <plain.json> --sample-points 200`，详细示例见日期交付目录 README。
+交付目录只保留根目录一个脚本，另有 `standoff_2mm/trajectory.json` 和 `standoff_3mm/trajectory.json`。
 
 需要 Linux 上的 Python 3、NumPy、ROS 1、`moveit_commander` 和 ROS 消息包。
 先启动**正确的 UR7e 驱动、机器人描述与 MoveIt move_group**，并 source 对应 ROS/Catkin 环境；
 仅启动驱动还不够。参考工程主要是 UR3e，不能直接以其 launch 代替 UR7e 配置。
 本仓库尚无已核验的现场 UR7e 启动命令，不填写猜测的命令或 IP。
 
-将两个文件放在工作站同一目录，在该目录运行：
+将脚本和所需轨迹放到工作站，运行：
 
 ```bash
 python3 ur7e_saved_trajectory_executor.py inspect --trajectory trajectory.json
@@ -126,16 +143,30 @@ python3 ur7e_saved_trajectory_executor.py execute --trajectory trajectory.json -
 ```
 
 `inspect` 完全离线，不加载 MoveIt；`check` 只读核对关节组、起点及静止状态，不发送轨迹或 stop。
-机械臂必须预先处于 JSON 首点，偏差超过默认 0.01 rad 会拒绝；脚本不会自动规划到首点，
-也不会执行旧程序的硬编码初始位姿或额外返回运动。
+机械臂已在 JSON 首点且停稳时，`check` 报 `read_only_checked`；首点不符但静止状态有效时，
+报 `alignment_required`（退出码 2），不规划或运动。`execute` 默认启用直线自动就位，按 S 后从
+当前静止姿态规划到 JSON 首点，到位并停稳后发送原轨迹；`--no-auto-start` 恢复起点不符即拒绝。
+默认首点容差仍为 0.01 rad，不做角度包裹，也不执行旧程序的硬编码初始位姿或额外返回运动。
 默认监听 `/joint_states`，要求六关节位置、速度及有效源时间戳，组内关节必须与 JSON 一致。
 
 执行时看到 `Ready. Press S to start` 后，按 S/s 开始，按空格取消/停止且不续跑。
 空格停止会取消当前 MoveIt 执行 goal 并调用 MoveIt stop；还需 action 结束和新的关节状态确认停稳。
 默认低速阈值 0.01 rad/s、连续停稳 0.2 s、状态超时 1 s、停止等待 5 s、监测周期 0.02 s。
+连接等待独立为 10 s（`--connect-timeout-s`），不再共用 `--state-timeout-s`。
 这些是本次新增的可覆盖检查参数，不冒称为旧程序的现场参数，详见 `execute --help`。
-Linux 前台终端须保持输入焦点；无 TTY 或监听故障不会自动开始。未加 `--keyboard` 则预检后立即发送。
+Linux 前台终端须保持输入焦点；无 TTY 或监听故障不会自动开始。未加 `--keyboard` 则预检后立即开始按需就位和执行。
 停止失败明确报告 `fault_latched`，不会因为 stop 已调用而报告停稳；空格不能代替实体急停。
+
+自动就位要求 MoveIt `/compute_fk`、`/compute_cartesian_path` 和时间参数化。就位关节速度/加速度
+沿用现场 MoveIt 的配置及缺省处理，不额外要求显式六关节加速度界，不修改现场参数。
+服务名可用 `--fk-service/--cartesian-service` 覆盖，规划最多等待 30 s。
+直线针对 `base_frame` 中的 `tip_frame` 原点，默认 tool0；器械尖端直线须配置正确 TCP link。
+姿态按最短弧连续调整，默认就位速度 10 mm/s、角速度 5°/s，独立于 `--speed-factor`。
+只接受完整路径，保持现场规划场景碰撞检查；关节跳变、错误 IK 分支、实际五次插值 FK 采样偏离、
+关节位置界缺失、规划失败或未停稳均阻断主轨迹。空格在规划时丢弃结果，在就位/主轨迹时停止当前 goal，
+不会自动进入下一阶段。就位记录在 `alignment`，主轨迹发送单独记录为 `main_motion_sent`。
+FK 与速度检查是采样范围内结论，不代替连续证明或现场环境验收。完整运行说明见日期目录 README。
+就位报告 `rate_audit.status=delegated_to_moveit` 明确关节时间参数化由 MoveIt 处理，未进行独立关节速率审计。
 
 倍速与上一版一样在发送前修改内存中的 `t/s`、`dq*s`、`ddq*s²`，JSON 不变：
 
@@ -161,13 +192,17 @@ python3 ur7e_saved_trajectory_executor.py execute --trajectory trajectory.json -
 
 ```powershell
 & .\.venv\Scripts\python.exe -m control.hardware standalone-pack `
-  --trajectory outputs/hardware/ur7e_ros1_20261116/export_final/trajectory.json `
+  --trajectory outputs/scaler_1116_delivery_20261116/export/trajectory.json `
   --backend moveit --format plain --allow-geometry-only --out outputs/ur7e_moveit_build
 ```
 
-构建时检查原始 bundle/快照和几何回放门槛，运行时验证 JSON 配对哈希及其未被更改，不假称重验原始快照。
+构建时仍检查原始 bundle/快照和几何回放门槛；生成的通用脚本不绑定该 JSON，运行时校验所选 JSON 格式/关节数据及状态。
+输入一次性读取，发送前通过字节比较检测本次文件变化；不进行 SHA256 验证。报告记录 `trajectory_file` 和
+`source_validation=not_checked_by_generic_executor`，不声称任意新文件已经通过来源验收。
 生成脚本从权威模块构建，不手工维护另一份实现。
 审核方案：`docs/superpowers/specs/2026-11-16-ur7e-minimal-moveit-executor-design.md`。
+自动就位方案：`docs/superpowers/specs/2026-11-16-ur7e-cartesian-start-alignment-design.md`。
+通用脚本修订：`docs/superpowers/specs/2026-11-16-ur7e-generic-trajectory-executor-design.md`。
 MoveIt 通道依据：[MoveGroupCommander.execute](https://github.com/moveit/moveit/blob/noetic-devel/moveit_commander/src/moveit_commander/move_group.py)、
 [ExecuteTrajectory 与 stop 实现](https://github.com/moveit/moveit/blob/noetic-devel/moveit_ros/planning_interface/move_group_interface/src/move_group_interface.cpp)。
 
@@ -179,7 +214,7 @@ MoveIt 通道依据：[MoveGroupCommander.execute](https://github.com/moveit/mov
 - `ur7e_saved_trajectory_executor.py`：完整普通 Python 源文件，运行时不导入本项目。
 - `trajectory.json`：普通缩进 JSON，顶层只有 `joint_names`、`points`；每点只有
   `positions`、`velocities`、`accelerations`、`time_from_start`，单位依次为 rad、rad/s、rad/s²、s。
-  与旧 `dict_to_trajectory` 的读取格式一致，完整保留 16006 点，不抽稀、不重新规划。
+  与旧 `dict_to_trajectory` 的读取格式一致，完整保留源导出的所有点，不抽稀、不重新规划。
 
 现场配置集中在脚本开头的 `SITE_DEPLOYMENT`（JSON 文本，保留 `null/true/false` 写法）。
 后面的 `PLAIN_REFERENCE` 是固定数据：包含原来源、阶段、逐点 TCP 与审计参考，不能作为现场配置修改。
@@ -270,7 +305,7 @@ python3 ur7e_saved_trajectory_executor.py execute --trajectory trajectory.json -
 `max_clock_rounding_s` 和 `speed_limit_audit`；`duration_s` 继续表示原时长。
 非原速时 `original_dynamics_audit_applies=false`，不继承原时序的动力学验收。
 
-本次几何回放交付原时长约 124.88 s，2 倍速指令时长约 62.44 s、加速度变为约 4 倍。
+当前新工具、1 mm 几何回放交付原时长约 126.030 s，2 倍速指令时长约 63.015 s、加速度变为约 4 倍。
 示教器速度滑块、UR speed scaling 与保护减速仍会影响实际墙钟时长，完成判断依据控制器实际进度。
 独立 full 策略下非 1 倍速须重新审计并导出，当前会明确拒绝；项目原 CLI 不增加此倍率选项。
 审核方案：`docs/superpowers/specs/2026-11-16-ur7e-standalone-speed-factor-design.md`。
@@ -313,12 +348,18 @@ python3 ur7e_saved_trajectory_executor.py execute --trajectory trajectory.json -
 
 ### 测试
 
+`python -m control.hardware export` 可离线读取 `check_mode=self_collision` 的部分验证轨迹，重建计划起点并
+对实际 ROS 五次插值再做自碰撞检查，结果保存在 `export_report.json/ros_motion_audit`。
+该结果保留 `hardware_execution_ready=false`。仅 `standalone-pack --backend moveit --format plain --allow-geometry-only` 的显式离线兼容入口接受这类来源，且要求导出自碰撞审计通过；
+受保护运行时门禁不变。本入口不提供牙面避碰、动力学或实机验收。
+
 ```powershell
 .\.venv\Scripts\python.exe -m unittest tests.test_ros1_hardware -v
 .\.venv\Scripts\python.exe -m unittest tests.test_standalone_hardware -v
 .\.venv\Scripts\python.exe -m unittest tests.test_keyboard_hardware -v
 .\.venv\Scripts\python.exe -m unittest tests.test_plain_hardware -v
 .\.venv\Scripts\python.exe -m unittest tests.test_moveit_hardware -v
+.\.venv\Scripts\python.exe -m unittest tests.test_moveit_alignment -v
 ```
 
 测试用隔离文件和 Mock，不连接设备。Linux ROS、UR7e、真实力补偿、看门狗和停止试验均另需验收。

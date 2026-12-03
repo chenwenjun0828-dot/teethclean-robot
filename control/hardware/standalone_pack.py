@@ -16,8 +16,7 @@ RUNTIME_MODULES = ('trajectory_contract.py', 'ros_runner.py', 'ros1_trajectory.p
                    'standalone_keyboard.py', 'standalone_plain.py', 'standalone_runtime.py')
 
 
-def build_standalone_script(config=None, reference=None, *, backend='protected',
-                            expected_sha256=None, allow_retiming=False):
+def build_standalone_script(config=None, reference=None, *, backend='protected', allow_retiming=False):
     """Static concatenation keeps generated code reviewable and authoritative."""
     directory = Path(__file__).parent
     if backend not in ('protected', 'moveit'):
@@ -28,18 +27,16 @@ def build_standalone_script(config=None, reference=None, *, backend='protected',
                 '# Requires Python 3, NumPy and ROS 1 UR message/communication packages.\n']
     modules, selected = RUNTIME_MODULES, {}
     if backend == 'moveit':
-        if not isinstance(expected_sha256, str) or len(expected_sha256) != 64:
-            raise ValueError('MoveIt script needs its paired trajectory SHA256')
         sections = ['#!/usr/bin/env python3\n'
             '# Generated from control.hardware; rebuild runtime changes in the project.\n'
             '# Requires Python 3, NumPy, ROS 1 and MoveIt. No trajectory data is embedded.\n'
             '# Defaults: manipulator / base_link / tool0; override through --help options.\n'
-            'EXPECTED_TRAJECTORY_SHA256 = '+repr(expected_sha256)+'\n'
             'ALLOW_RETIMING = '+repr(bool(allow_retiming))+'\n'
-            'MOVEIT_SCRIPT_PATH = __file__\n']
-        modules = ('trajectory_contract.py', 'ros1_trajectory.py', 'standalone_keyboard.py', 'moveit_runtime.py')
-        selected = {'trajectory_contract.py': {'sha256', 'write_json', 'unique_json_object',
-                                               'quintic', 'bernstein_bounds'},
+            '# Select any compatible joint trajectory JSON with --trajectory.\n']
+        modules = ('trajectory_contract.py', 'ros1_trajectory.py', 'standalone_keyboard.py',
+                   'moveit_alignment.py', 'moveit_runtime.py')
+        selected = {'trajectory_contract.py': {'write_json', 'unique_json_object',
+                                               'quintic', 'bernstein_bounds', 'evaluate'},
                     'ros1_trajectory.py': {'fill_joint_trajectory'}}
     elif reference is not None:
         sections.append('import json\n\n'
@@ -59,6 +56,10 @@ def build_standalone_script(config=None, reference=None, *, backend='protected',
         tree = ast.parse(source)
         omit = set()
         for node in tree.body:
+            if (backend == 'moveit' and isinstance(node, ast.Import)
+                    and all(alias.name == 'hashlib' for alias in node.names)):
+                omit.update(range(node.lineno, node.end_lineno+1))
+                continue
             if name in selected and not isinstance(node, (ast.Import, ast.ImportFrom)) and (
                     not isinstance(node, (ast.FunctionDef, ast.ClassDef)) or node.name not in selected[name]):
                 omit.update(range(node.lineno, node.end_lineno+1))
@@ -72,7 +73,8 @@ def build_standalone_script(config=None, reference=None, *, backend='protected',
             elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
                 omit.update(range(node.lineno, node.end_lineno+1))
         body = '\n'.join(line for i, line in enumerate(source.splitlines(), 1) if i not in omit)
-        sections.append('\n# --- '+name+' sha256='+hashlib.sha256(raw).hexdigest()+' ---\n'+body+'\n')
+        fingerprint = '' if backend == 'moveit' else ' sha256='+hashlib.sha256(raw).hexdigest()
+        sections.append('\n# --- '+name+fingerprint+' ---\n'+body+'\n')
     entry = 'moveit_main' if backend == 'moveit' else 'standalone_main'
     sections.append("\nif __name__ == '__main__':\n    raise SystemExit("+entry+"())\n")
     result = '\n'.join(sections)
@@ -106,7 +108,10 @@ def pack_standalone(trajectory, deployment, output, *, allow_geometry_only=False
     if backend == 'moveit':
         policy = ({'mode': 'geometry_only', 'acknowledge_unverified_motion': True}
                   if allow_geometry_only else {'mode': 'full'})
-        blockers = standalone_source_gate(curve, report, {'execution_policy': policy})
+        # Offline plain export compatibility only. Protected runtime keeps its
+        # original source gate; a partial audit never grants hardware readiness.
+        blockers = standalone_source_gate(curve, report, {'execution_policy': policy},
+                                          allow_self_collision=allow_geometry_only)
         if blockers:
             raise ValueError('MoveIt build source gate: '+', '.join(blockers))
         payload = {'joint_names': curve.names,
@@ -115,8 +120,7 @@ def pack_standalone(trajectory, deployment, output, *, allow_geometry_only=False
         output.mkdir(parents=True, exist_ok=False)
         write_json(output/'trajectory.json', payload)
         digest = sha256(output/'trajectory.json')
-        script = build_standalone_script(backend='moveit', expected_sha256=digest,
-                                         allow_retiming=allow_geometry_only)
+        script = build_standalone_script(backend='moveit', allow_retiming=allow_geometry_only)
         (output/'ur7e_saved_trajectory_executor.py').write_text(script, encoding='utf-8', newline='\n')
         return dict(backend=backend, format=format, points=len(curve.times), duration_s=curve.duration,
             trajectory=str((output/'trajectory.json').resolve()),

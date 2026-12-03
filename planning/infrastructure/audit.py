@@ -2,11 +2,6 @@
 import numpy as np
 
 
-def audit_trace(directory, trajectory, robot):
-    from ..motion_planning.audit import audit_trace as audit
-    return audit(directory, trajectory, robot)
-
-
 def audit_motion(trajectory, robot, checker, cfg):
     """Validate the polynomial actually executed, including its interior extrema."""
     geometry_only = getattr(cfg, 'geometry_only', False)
@@ -15,6 +10,9 @@ def audit_motion(trajectory, robot, checker, cfg):
     working_verified = True
     minimum, samples, max_speed, max_angular, max_free_speed = np.inf, 0, 0., 0., 0.
     import mujoco
+    from .posture import ArmPosture
+    posture = ArmPosture(robot, cfg)
+    posture_minimum, posture_samples, posture_minimum_time = np.inf, 0, None
     trace = trajectory.constant_trace
     if trace is not None:
         trace_duration = trajectory.times[trace.end]-trajectory.times[trace.start]
@@ -31,7 +29,7 @@ def audit_motion(trajectory, robot, checker, cfg):
                 check = checker.check(state['q'], cfg.clearance_mm*.001)
                 minimum = min(minimum, check.clearance_m); samples += 1
                 if not check.valid:
-                    raise RuntimeError('Continuous trajectory collision: '+check.pair)
+                    raise RuntimeError(f'Continuous trajectory collision at {t:.9f} s ({state["phase"]}): '+check.pair)
                 if contact_policy is not None:
                     working_verified = working_verified and check.contact_verified
                     if not check.contact_verified:
@@ -39,6 +37,14 @@ def audit_motion(trajectory, robot, checker, cfg):
                     if check.working_gap_m is not None:
                         working_minimum = min(working_minimum, check.working_gap_m)
             robot.fk(state['q'], full=True)
+            if posture.enabled:
+                margin = posture.margin(data=robot.verify_data)
+                if margin <= 0.:
+                    raise RuntimeError(f'arm_posture_elbow_up failed at {t:.9f} s '
+                                       f'({state["phase"]}): margin_m={margin:.12g}')
+                if margin < posture_minimum:
+                    posture_minimum, posture_minimum_time = margin, float(t)
+                posture_samples += 1
             mujoco.mj_jacSite(robot.model, robot.verify_data, jacp, jacr, robot.site)
             angular = np.degrees(np.linalg.norm(jacr[:, robot.dadr]@state['dq']))
             max_angular = max(max_angular, angular)
@@ -54,7 +60,7 @@ def audit_motion(trajectory, robot, checker, cfg):
         raise RuntimeError('Continuous trajectory rate limits exceeded')
     report = {'passed': True, 'actual_time_interpolant': True, 'samples': samples,
             'collision_checked': not geometry_only,
-            'minimum_clearance_mm': None if geometry_only else float(minimum*1000),
+            'minimum_clearance_mm': None if geometry_only or getattr(cfg, 'self_collision_only', False) else float(minimum*1000),
             'max_trace_tcp_speed_mm_s': float(max_speed), 'max_tcp_angular_speed_deg_s': float(max_angular),
             'max_free_tcp_speed_mm_s': float(max_free_speed),
             'sweep_max_joint_step_rad': cfg.sweep_step_rad}
@@ -63,6 +69,14 @@ def audit_motion(trajectory, robot, checker, cfg):
                       minimum_working_gap_mm=float(working_minimum*1000) if np.isfinite(working_minimum) else None,
                       nonworking_clearance_mm=contact_policy.nonworking_clearance_mm,
                       clearance_scope='nonworking_parts_only')
+    if getattr(cfg, 'self_collision_only', False):
+        report.update(collision_scope='robot_self', self_collision_verified=True,
+                      dental_clearance_verified=False, clearance_measured=False,
+                      collision_backend='MuJoCo active collision proxies and existing masks')
+    report['arm_posture_audit'] = dict(posture.report(posture_minimum, posture_samples),
+                                      minimum_height_time_s=posture_minimum_time)
+    from .joint_motion import audit_joint_motion
+    report['joint_motion_audit'] = audit_joint_motion(trajectory, cfg)
     if trace is not None and trace.version == 2:
         report['speed_profile'] = {'mode': 'local', 'solver': 'TOPPRA/ECOS',
                                   'path_length_mm': trace.length*1000,

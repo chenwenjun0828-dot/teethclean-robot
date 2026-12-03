@@ -11,14 +11,14 @@ import unittest
 from unittest.mock import patch
 import numpy as np
 
-from perception.regional_paths import load_regional_paths, scan_points_to_world_m
+from perception.regions.sources import load_regional_paths, scan_points_to_world_m
 from perception.regions import PreparedRegion
 from perception.regions.config import REGION_ORDER
 from perception.regions.io import Inputs, ROOT, fingerprint
 from planning.config import Config, SweepOptions
 from planning.pipeline import run
-from planning.simple import orient_reference
-from planning.test_sweep import prepared_region
+from planning.pose_search.regional import orient_reference
+from tests.test_sweep import prepared_region
 
 
 class RegionalBoundaryTests(unittest.TestCase):
@@ -50,9 +50,12 @@ class RegionalBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()), \
                 patch('perception.regions.frozen.build_regional_geometry', side_effect=AssertionError('refit')), \
                 patch('perception.regions.frozen.continuous_regional_reference', side_effect=AssertionError('reconnect')), \
-                patch('perception.regions.geometry.fit_curve', side_effect=AssertionError('refit')):
+                patch('perception.regions.geometry.fit_curve', side_effect=AssertionError('refit')), \
+                patch('pipeline.simulation.create_simulation', side_effect=AssertionError('scene')), \
+                patch('planning.pipeline.plan_sweep', side_effect=AssertionError('pose search')), \
+                patch('planning.pipeline.validate', side_effect=AssertionError('validation')):
             output = Path(temp)/'plan'
-            geometry, trajectory, report, scene = run(prepared, output, geometry_only=True)
+            geometry, trajectory, report, scene = run(prepared, output, export_geometry_only=True)
             self.assertIsNone(trajectory)
             self.assertIsNone(scene)
             self.assertFalse(report['execution_ready'])
@@ -62,6 +65,10 @@ class RegionalBoundaryTests(unittest.TestCase):
             request = json.loads((output/'request.json').read_text(encoding='utf-8'))
             self.assertEqual(request['geometry_owner'], 'perception')
             self.assertEqual(geometry.report['config']['planning_mode'], 'simple')
+            self.assertEqual(prepared.geometry.report['config']['planning_mode'], 'continuous')
+            geometry.report['config']['planning_mode'] = 'local_surface'
+            self.assertEqual(report['config']['planning_mode'], 'simple')
+            self.assertEqual(request['config']['planning_mode'], 'simple')
             self.assertEqual(prepared.geometry.report['config']['planning_mode'], 'continuous')
 
     def test_orientation_policy_cannot_change_the_perception_line(self):
@@ -125,8 +132,10 @@ class RegionalBoundaryTests(unittest.TestCase):
     def test_missing_or_mismatched_dataset_fails_before_simulation(self):
         from pipeline.run import run_pipeline
         with patch('pipeline.run.create_simulation') as simulation:
-            with self.assertRaisesRegex(FileNotFoundError, 'six-region dataset'):
-                run_pipeline(jaw='maxillary', dry_run=True)
+            # Missing-data checks must stay isolated when upper-jaw assets ship.
+            with tempfile.TemporaryDirectory() as temp:
+                with self.assertRaisesRegex(FileNotFoundError, 'six-region dataset'):
+                    run_pipeline(jaw='maxillary', regional_dataset=Path(temp), dry_run=True)
             with tempfile.TemporaryDirectory() as temp:
                 with self.assertRaises(FileNotFoundError):
                     run_pipeline(prediction_dir=Path(temp), dry_run=True)

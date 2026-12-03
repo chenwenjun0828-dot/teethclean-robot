@@ -1,9 +1,9 @@
 # Planning 冗余实现清理与兼容入口盘点
 
-- 状态：待审核
+- 状态：已实施，回归通过
 - 日期：2026-12-02
 - 问题与目标：移除仓库内无生产调用的旧规划实现及不可达控制流，保留现有规划结果、诊断、执行门槛和仍在使用的入口；交付剩余兼容入口及优化顺序。
-- 审核记录：用户要求“先把冗余代码给我删了，然后再告诉我还有什么兼容入口我需要收窄，还有哪些地方可以优化的”。此记录是任务来源，不表示具体方案已经获批。待负责本次任务的开发者明确批准本文范围后实施。
+- 审核记录：负责本次任务的用户在本会话阅读方案后于 2026-12-02 明确回复“批准”。批准范围为本文第 3 节的冗余实现和相关测试清理；第 8、9 节仅盘点，本次不实施兼容收窄或功能优化。
 
 ## 1. 调查现状与工作区边界
 
@@ -108,4 +108,27 @@ dry-run 仅用于入口/参数回归，不作为碰撞或动力学验收。全�
 - 删除列表与兼容收窄/性能优化明确分开，本轮不扩大实施范围。
 - 没有把“无仓内生产调用”表述为“无任何外部依赖”。
 - 保留的报告产物、异常语义和测试删除范围已明确；不通过放宽预期掩盖失败。
-- 审核状态仍为待审核，不以历史测试或 AI 自检代替开发者批准。
+- 审核依据为本会话用户的明确批准，不以历史测试或 AI 自检代替开发者批准。
+
+## 11. 实施与验证记录（2026-12-02）
+
+已按第 3 节删除旧切线姿态函数及常量、_edge_valid、search_transfer、planning/contracts.py；移除对应的 3 项专属测试；保留直线阻挡必须失败的行为断言。已删除 candidate_nodes 的不可达尾分支和未使用导入，并展开单候选循环，保留原产物名称与单次 attempts 记录。上述 5 个生产源码文件相对实施前工作区净减少 182 行（含注释和空行）。
+
+根据第 6 节的测试覆盖要求，在原 planning/test_fixed_only.py 中新增 1 项含两个异常子场景的失败报告回归，并扩展已有成功场景检查时间分配失败、单次尝试和产物指纹；未新增测试目录或一次性源码。planning/README.md 已同步退役说明，ARCHITECTURE.md 无需修改。
+
+实际验证：
+
+| 命令或检查 | 结果 |
+| --- | --- |
+| `.\.venv\Scripts\python.exe -B -m unittest discover -s planning -t . -p 'test_*.py' -q` | 189 项通过，62.966 s；基线 188 项，本次新增 1 项 |
+| `.\.venv\Scripts\python.exe -B -m unittest planning.test_fixed_only tests.test_contracts tests.test_geometry_only tests.test_planning_v2 tests.test_planning_reachability tests.test_planning_parameters -q` | 68 项通过，10.746 s；含 4 项 planning 测试和 64 项根目录测试；原根目录相关基线 67 项，删除 3 项退役实现专属测试 |
+| `.\.venv\Scripts\python.exe -B -m pipeline.run --params config/pipeline_outer_front.json --dry-run` | 通过；仅声明输入与参数检查通过 |
+| `git diff --check` | 全仓检查通过 |
+| 退役符号调用扫描 | 活跃 Python/JSON 中无 PlanningResult、planning.contracts、search_transfer、_edge_valid、constraint_errors 或旧轴常量遗留引用 |
+| 仓库外 AST 对照 | 将实施前 plan_sweep 的唯一候选循环展开后，与实施后语法树完全相同；poses/transfer 中保留函数的语法树未改变 |
+
+没有调整第 8、9 节列出的兼容入口、配置行为或优化策略；没有新增依赖或修改正式资产。已有未提交修改保持原有内容，本次变更未提交为代码 commit，以免将其他开发者在同文件的修改一并提交。
+
+与方案的差异：仅按已授权的测试覆盖条款补充原 test_fixed_only.py；无算法、接口、默认值或验收标准变更。未运行新的端到端全流程、完整场景验收或实机验证；单元回归与 dry-run 不能扩展解释为轨迹可执行或其他区域已验收。
+
+临时文件清理限制：自动审批分别拒绝了任务备份目录的递归清理，以及仅删除已知备份文件和空目录的非递归方案，均只返回 `blocked by policy`，未提供更具体理由。仓库外 `C:/Users/Administrator/AppData/Local/Temp/planning_cleanup_20261202_cu6gj48u` 因此保留本任务的实施前备份；未将备份或一次性源码放入仓库。代码清理和回归已经完成。

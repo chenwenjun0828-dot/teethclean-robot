@@ -11,7 +11,7 @@ from time import perf_counter
 import numpy as np
 import open3d as o3d
 
-from ..frames import validate_transform
+from perception.infrastructure.camera_geometry import validate_transform
 
 
 @dataclass(frozen=True)

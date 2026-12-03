@@ -9,8 +9,8 @@ from control.force.contact_path import ContactPath
 from planning.config import Config, SweepOptions
 from planning.infrastructure.io import dump, fingerprint
 from planning.infrastructure.trajectory import Trajectory
-from planning.test_sweep import build_reference
-from planning.test_sweep import straight_geometry
+from tests.test_sweep import build_reference
+from tests.test_sweep import straight_geometry
 
 
 class ContactSweepTests(unittest.TestCase):

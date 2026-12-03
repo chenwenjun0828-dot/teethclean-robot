@@ -3,8 +3,9 @@ import argparse
 from pathlib import Path
 import numpy as np
 from planning.infrastructure.poses import TCP_FRAME_ID
+from perception.regions.io import manifest_path
 from ..pose_search.constraints import axis_convention
-from ..config import Config, SweepOptions, CONTINUOUS_PATH_KINDS
+from ..config import Config, SweepOptions, CONTINUOUS_PATH_KINDS, saved_legacy_parameters
 from .fixed_path import TIMING_METHOD
 
 # Recognize the retired timing label only when loading validated artifacts.
@@ -15,6 +16,8 @@ SAVED_SPLINE_METHODS = (TIMING_METHOD, LEGACY_TIMING_METHOD)
 def validate_motion_config(request, report, geometry):
     """A saved trajectory cannot switch offset/mode without replanning."""
     from dataclasses import asdict
+    from .contract import validate_pose_artifacts
+    validate_pose_artifacts(None, request, report, geometry)
     if report.get('path_kind') not in CONTINUOUS_PATH_KINDS:
         raise ValueError('Only fixed-angle continuous plans are supported; replan')
     if request.get('path_kind') != report.get('path_kind'):
@@ -24,14 +27,17 @@ def validate_motion_config(request, report, geometry):
     if requested.fixed_roll_deg != reported.fixed_roll_deg:
         raise ValueError('Request/report fixed roll changed; replan')
     cfg = Config.from_saved(report['config'])
-    if asdict(cfg) != asdict(Config.from_saved(request['config'])):
+    legacy = saved_legacy_parameters(report['config'])
+    if (asdict(cfg) != asdict(Config.from_saved(request['config']))
+            or legacy != saved_legacy_parameters(request['config'])):
         raise ValueError('Request/report motion configuration changed; replan')
     original = Config.from_saved(geometry['config'])
     if cfg.planning_mode != original.planning_mode or any(
             saved.get('planning_mode', 'continuous') != cfg.planning_mode
             for saved in (request, report)):
         raise ValueError('Planning mode differs from validated geometry/metadata; replan')
-    if (cfg.simple_angle_deg != original.simple_angle_deg or cfg.simple_angle2_deg != original.simple_angle2_deg):
+    original_legacy = saved_legacy_parameters(geometry['config'])
+    if any(legacy[name] != original_legacy[name] for name in ('simple_angle_deg', 'simple_angle2_deg')):
         raise ValueError('Simple rotation angles differ from validated geometry; replan')
     if cfg.region != original.region or any(
             saved.get('region', 'outer_front') != cfg.region for saved in (request, report, geometry)):
@@ -40,6 +46,10 @@ def validate_motion_config(request, report, geometry):
         raise ValueError('Motion mode or standoff differs from validated geometry; replan')
     if cfg.clearance_mm != original.clearance_mm:
         raise ValueError('Clearance differs from validated geometry; replan')
+    for name in ('start_mode', 'start_offset_mm', 'return_mode', 'check_mode', 'arm_posture',
+                 'joint_span_limit_deg', 'joint_travel_limit_deg'):
+        if getattr(cfg, name) != getattr(original, name):
+            raise ValueError('Start/return/check configuration changed: '+name+'; replan')
     if (cfg.tilt_deg != original.tilt_deg or cfg.tilt_azimuth_deg != original.tilt_azimuth_deg):
         raise ValueError('Tool tilt or azimuth differs from validated geometry; replan')
     if not np.allclose(cfg.gravity_world, original.gravity_world, atol=1e-12):
@@ -78,6 +88,8 @@ def load_verified(directory, *, jaw_opening_deg=None):
     directory = Path(directory)
     report = json.loads((directory/'planning_report.json').read_text(encoding='utf-8'))
     request = json.loads((directory/'request.json').read_text(encoding='utf-8'))
+    from .contract import validate_pose_artifacts
+    validate_pose_artifacts(directory, report, request)
     session_info = request.get('perception_session') or report.get('perception_session')
     if session_info is not None:
         if jaw_opening_deg is not None:
@@ -87,8 +99,8 @@ def load_verified(directory, *, jaw_opening_deg=None):
     if report.get('planner') != 'planning':
         raise ValueError('Expected planning report')
     if report.get('check_mode', 'full') != 'full' or report.get('collision_checking_enabled') is False:
-        raise ValueError('This plan was produced with check_mode=geometry_only, which never evaluates '
-                         'collision clearance; it cannot be executed. Replan with check_mode=full.')
+        raise ValueError('Partial or disabled collision validation (geometry_only/self_collision) '
+                         'cannot be executed. Replan with check_mode=full.')
     if fingerprint(directory/'tooth_planes.json')['sha256'] != report.get('planes_file',{}).get('sha256'):
         raise ValueError('Three-point planes changed since validation')
     if not report.get('execution_ready'):
@@ -149,7 +161,8 @@ def load_verified(directory, *, jaw_opening_deg=None):
                     or dynamics.get('tool_contact_policy') != asdict(contact_policy)):
                 raise ValueError('Working contact dynamics policy is missing or changed; replan')
     for key, saved in geometry['inputs'].items():
-        if fingerprint(saved['path'])['sha256'] != saved['sha256']:
+        source = manifest_path(saved['path'], directory, geometry.get('path_base'))
+        if fingerprint(source)['sha256'] != saved['sha256']:
             raise ValueError('Geometry source changed since planning: '+key)
     if report.get('geometry_owner') == 'perception':
         actual = fingerprint(directory/'perception_reference.json')['sha256']
@@ -174,6 +187,8 @@ def load_verified(directory, *, jaw_opening_deg=None):
         if not np.allclose(body_transform(model, data, jaw), transform, atol=1e-9):
             raise ValueError('Dental pose changed since planning')
     robot = Robot(model, data)
+    from .start import restore_start
+    restore_start(directory, robot, report, request)
     jaw = request['inputs']['jaw']
     collision_options = {'contact_policy': contact_policy} if contact_policy is not None else {}
     checker = CollisionChecker(robot, {k: np.asarray(v) for k, v in report['tooth_world_transforms'].items()},
@@ -202,6 +217,11 @@ def load_verified(directory, *, jaw_opening_deg=None):
             not np.allclose(trajectory.mount_position_m, report['robot_mount_position_m'], rtol=0, atol=1e-10)
             or not np.allclose(trajectory.mount_position_m, request['selected_robot_mount_position_m'], rtol=0, atol=1e-10)):
         raise ValueError('Trajectory mount does not match validated request/report')
+    if cfg.arm_posture == 'elbow_up':
+        from planning.infrastructure.posture import ArmPosture
+        ArmPosture(robot, cfg).audit(trajectory)
+    from planning.infrastructure.joint_motion import audit_joint_motion
+    audit_joint_motion(trajectory, cfg)
     return model, data, trajectory, checker
 
 def main(argv=None):
@@ -294,7 +314,7 @@ def prepare_timed_plan(directory, duration_s=90., **options):
         if (cached.get('retime_source') != source or cached.get('timing_profile') != profile
                 or not cached.get('fast_dynamics_verified') or not cached.get('execution_ready')
                 or abs(cached.get('duration_s', 0)-duration_s) > 1e-6):
-            raise ValueError(f'Cached timing is incomplete or stale; use planning.retime with a new --out: {output}')
+            raise ValueError(f'Cached timing is incomplete or stale; use planning.motion_planning.timing with a new --out: {output}')
         load_verified(output, jaw_opening_deg=options.get('jaw_opening_deg'))
         print(f'Reusing validated {duration_s:g} s plan: {output}', flush=True)
     else:

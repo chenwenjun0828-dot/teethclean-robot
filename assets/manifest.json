@@ -20,8 +20,8 @@
       "category": "simulation",
       "logical_name": "dental_static_component",
       "format": "xml",
-      "sha256": "8cfa761358fc04811afd2b9411148971fa8edf9a583ed96f951a85598190e107",
-      "size_bytes": 1809
+      "sha256": "da1696f0519cdbc4e1e22886504b3aae760b2edb2c5d0a7502cf459993d10566",
+      "size_bytes": 2010
     },
     {
       "path": "simulation/mouth_opening_assets.xml",
@@ -44,8 +44,8 @@
       "category": "simulation",
       "logical_name": "README",
       "format": "md",
-      "sha256": "987448eabf201d44399599710abfbde5e8e7ce8b8c6e7096aa52c962930b6438",
-      "size_bytes": 829
+      "sha256": "7750f11015b53c1df4fec1d711910d91e19709be50870573bdb49234a1308422",
+      "size_bytes": 6795
     },
     {
       "path": "simulation/robot/assets/base_0.obj",
@@ -68,8 +68,8 @@
       "category": "simulation",
       "logical_name": "end_scaler",
       "format": "stl",
-      "sha256": "52cbccc852412a486c87da0cd4faf786e3a19c6c5dd1d5b63901c0eabef9b89b",
-      "size_bytes": 407584
+      "sha256": "69ba7b70332c8119e575f08a41a6e1653957de005b36eebc46e9770797ace7a9",
+      "size_bytes": 3011584
     },
     {
       "path": "simulation/robot/assets/end_scaler_color.STL",
@@ -292,16 +292,16 @@
       "category": "simulation",
       "logical_name": "ur7e_with_tool",
       "format": "xml",
-      "sha256": "bee440754bb356ce2542451cc0ae5195dff99f829b9de8c3b89d04da1f8c4fbc",
-      "size_bytes": 8873
+      "sha256": "acf1b5424adfe5d41e7c2614d31038557db0115617e41053782ead637ed72594",
+      "size_bytes": 8824
     },
     {
       "path": "simulation/scene_ur7e_dental.xml",
       "category": "simulation",
       "logical_name": "scene_ur7e_dental",
       "format": "xml",
-      "sha256": "a1796f6b416d3cbf23487814b0a0185312e090e82753b454f25b04eddf5539cc",
-      "size_bytes": 1270
+      "sha256": "441273c4c30c4aa0026a3c60c99f0a159f39df953027b75afed33a715708fe07",
+      "size_bytes": 1397
     },
     {
       "path": "simulation/teeth/mandibular.obj",
@@ -564,8 +564,8 @@
       "category": "source_cad",
       "logical_name": "end_scaler",
       "format": "stl",
-      "sha256": "52cbccc852412a486c87da0cd4faf786e3a19c6c5dd1d5b63901c0eabef9b89b",
-      "size_bytes": 407584
+      "sha256": "69ba7b70332c8119e575f08a41a6e1653957de005b36eebc46e9770797ace7a9",
+      "size_bytes": 3011584
     },
     {
       "path": "source_cad/robot/end_scaler_color.STL",

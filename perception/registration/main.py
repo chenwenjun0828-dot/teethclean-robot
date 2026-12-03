@@ -12,7 +12,7 @@ os.environ.setdefault("OMP_NUM_THREADS", "4")
 import numpy as np
 import open3d as o3d
 
-from ..global_camera import ensure_empty_directory, file_hash, save_cloud, write_json
+from perception.infrastructure.io import ensure_empty_directory, file_hash, save_cloud, write_json
 from .automatic import AutomaticRegistrationConfig, register_clouds_automatic
 from .registration_workflow import save_overlay_png, save_registration_transforms
 

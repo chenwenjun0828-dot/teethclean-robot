@@ -1,10 +1,11 @@
 """Shared curve fitting and regional geometry exports."""
 from dataclasses import dataclass
+from pathlib import Path
 import numpy as np
 import open3d as o3d
 from scipy.interpolate import BSpline, make_interp_spline
-from perception.gingival_line import polyline_distances
-from .io import dump
+from perception.infrastructure.polylines import polyline_distances
+from .io import dump, relative_geometry_report
 from .config import REGION_ORDER
 from .io import unit
 
@@ -79,7 +80,7 @@ class Geometry:
     face_tooth_ids: np.ndarray
 
     def save(self, output):
-        dump(output/'geometry.json', self.report)
+        dump(output/'geometry.json', relative_geometry_report(self.report, output))
         dump(output/'tooth_planes.json', self.planes)
         columns = {'points_scan_m': [], 'tangents_scan': [], 'u': [], 'stroke_id': [],
                    'tooth_id': [], 'region_id': [], 'curve_id': [], 'sample_index': []}
@@ -93,6 +94,15 @@ class Geometry:
                 columns[name].append(np.full(len(stroke.points), value))
         np.savez_compressed(output/'geometry.npz', **{k: np.concatenate(v) for k, v in columns.items()})
         np.save(output/'tooth_face_ids.npy', self.face_tooth_ids)
+
+    def save_mesh(self, path):
+        np.savez_compressed(path, vertices=self.mesh_vertices_m,
+                            faces=self.mesh_faces, labels=self.face_tooth_ids)
+
+    def export_tooth_meshes(self, output):
+        """Write optional inspection meshes; these are not planning inputs."""
+        output = Path(output)
+        output.mkdir(parents=True, exist_ok=True)
         folder = output/'teeth'
         folder.mkdir(exist_ok=True)
         for tooth in sorted(set(self.face_tooth_ids)-{0}):

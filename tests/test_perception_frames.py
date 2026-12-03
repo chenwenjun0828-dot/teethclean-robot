@@ -2,9 +2,12 @@ import unittest
 from types import SimpleNamespace
 import numpy as np
 import mujoco
-from perception.frames import (
-    intrinsics_from_fovy, depth_to_points_mm, scan_to_camera_true_mm,
-    camera_points_to_world_m, validate_transform,
+from perception.infrastructure.camera_geometry import (
+    intrinsics_from_fovy,
+    depth_to_points_mm,
+    scan_to_camera_true_mm,
+    camera_points_to_world_m,
+    validate_transform,
 )
 from pipeline import simulation
 

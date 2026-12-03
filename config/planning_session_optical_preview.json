@@ -1,10 +1,10 @@
 {
-  "perception_session": "assets/perception/sessions/20261113_220209",
+  "perception_session": "assets/perception/sessions/20261130_162655",
   "session_camera_frame": "color_optical",
   "jaw": "mandibular",
   "region": "outer_front",
   "planning_mode": "simple",
-  "geometry_only": true,
+  "export_geometry_only": true,
   "execute": false,
-  "out": "outputs/planning/session_optical_preview"
+  "out": "outputs/planning/session_20261130_optical_preview"
 }

@@ -92,9 +92,25 @@ def preview_only_scene(directory, report, request, opening):
     trajectory, robot = Trajectory.load(Path(directory)/'trajectory.npz'), Robot(model, data)
     from planning.motion_planning.free_motion import load_transfer_record, audit_transfers
     from planning.config import Config
+    from planning.motion_planning.start import restore_start
+    restore_start(directory, robot, report, request)
     record = load_transfer_record(directory, report, request)
     if record is not None:
         audit_transfers(trajectory, robot, Config.from_saved(report['config']), record)
+    if report.get('check_mode') == 'self_collision':
+        from planning.infrastructure.collision import SelfCollisionChecker
+        from planning.infrastructure.audit import audit_motion
+        from planning.infrastructure.io import verify_fingerprints
+        verify_fingerprints(report)
+        verify_fingerprints(request)
+        from planning.motion_planning.execution import validate_motion_config
+        validate_motion_config(request, report, json.loads(
+            (Path(directory)/'geometry.json').read_text(encoding='utf-8')))
+        if report.get('status') != 'self_collision_verified':
+            raise ValueError('Self-collision source did not pass validation')
+        audit_motion(trajectory, robot, SelfCollisionChecker(robot), Config.from_saved(report['config']))
+    from planning.infrastructure.joint_motion import audit_joint_motion
+    audit_joint_motion(trajectory, Config.from_saved(report['config']))
     return model, data, trajectory, robot
 
 
@@ -106,6 +122,8 @@ def load_scene(directory, *, jaw_opening_deg=None):
     report = json.loads((directory/'planning_report.json').read_text(encoding='utf-8'))
     request_path = directory/'request.json'
     request = json.loads(request_path.read_text(encoding='utf-8')) if request_path.exists() else {}
+    from planning.motion_planning.contract import validate_pose_artifacts
+    validate_pose_artifacts(directory, report, request)
     if report.get('planner') != 'planning':
         raise ValueError('Expected planning output')
     opening = saved_jaw_opening(report, jaw_opening_deg)
@@ -113,11 +131,11 @@ def load_scene(directory, *, jaw_opening_deg=None):
         opening = request.get('jaw_opening_deg')
         if opening is None:
             opening = (request.get('timing_profile') or {}).get('jaw_opening_deg')
-    if (directory/'trajectory.npz').exists() and report.get('check_mode') == 'geometry_only':
+    if (directory/'trajectory.npz').exists() and report.get('check_mode') in ('geometry_only', 'self_collision'):
         # A geometry-only plan may be watched, but it is never load_verified and
         # therefore never executable: this branch only rebuilds the scene.
         model, data, trajectory, robot = preview_only_scene(directory, report, request, opening)
-        print('Geometry-only plan: collision clearance was never evaluated; preview only', flush=True)
+        print(f'{report.get("check_mode")} plan: dental clearance and dynamics unverified; preview only', flush=True)
     elif (directory/'trajectory.npz').exists():
         try:
             session_info = request.get('perception_session') or report.get('perception_session')

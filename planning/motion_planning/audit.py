@@ -6,7 +6,6 @@ from scipy.optimize import minimize_scalar
 from planning.infrastructure.io import dump
 from planning.infrastructure.poses import unit, TCP_FRAME_ID
 from planning.infrastructure.robot import rotation_error
-from planning.infrastructure.audit import audit_motion
 from ..pose_search.constraints import normal_angle, tool_rotation, axis_convention, gravity_frame
 from ..config import Config, CONTINUOUS_PATH_KINDS, BOUNDED_PLANNING_MODES
 

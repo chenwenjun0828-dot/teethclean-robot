@@ -42,7 +42,7 @@ class PlanningJobs:
             raise ValueError('Interactive standoff must be within 0..30 mm')
         source = self.source(cfg.region)
         return {**source, **values, 'motion_mode': 'non-contact',
-                'geometry_only': False, 'execute': False, 'headless': True,
+                'export_geometry_only': False, 'execute': False, 'headless': True,
                 'orientation_audit': 'strict'}
 
     def start(self, values):
@@ -128,7 +128,7 @@ class PlanningJobs:
             value['log'] = log.read().decode('utf-8', errors='replace')
         value['report_status'] = read_json(directory / 'plan/planning_report.json').get('status')
         plan = str(directory / 'plan')
-        value['replay_command'] = f'& "{sys.executable}" -m planning.view --plan "{plan}" --paused'
+        value['replay_command'] = f'& "{sys.executable}" -m planning.visualization.view --plan "{plan}" --paused'
         return value
 
     def cancel(self, job_id):

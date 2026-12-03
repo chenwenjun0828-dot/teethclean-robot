@@ -20,9 +20,10 @@
       diffuse="0.9 0.9 0.9"/>
     <camera name="scene_camera" pos="2 -2 1.8"
       xyaxes="0.707 0.707 0 -0.408 0.408 0.816"/>
+    <!-- Synthetic capture view follows the lower jaw; not a measured D405 pose. -->
     <camera name="global_dental_camera"
-      pos="0.305579287 -1.177246219 1.368086855"
-      quat="0.898576218 -0.435547443 0.020527300 0.049374447"
+      pos="1.2485059100629 -0.830184074106952 1.02593992377152"
+      quat="0.0780219203034364 0.00643574585979809 -0.473753389762445 0.877170956436649"
       fovy="30"/>
 
     <body name="robot_mount" pos="0.6959828478597841 -0.9912957693238451 0.77"

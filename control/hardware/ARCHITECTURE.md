@@ -55,10 +55,41 @@ The current dated delivery selects the explicitly approved minimal MoveIt backen
 MoveIt group/model/controller configuration, and sends one ExecuteTrajectory action.
 This is the action used by MoveGroupCommander.execute; using its client directly
 keeps per-goal result and cancellation status available without blocking keyboard
-monitoring. It never plans an extra start/home move. Completion checks final joints
+monitoring. Completion checks final joints
 and fresh stopped state; cancellation additionally requires a terminal action and
 new stopped samples. No TCP/phase/source data arrays or deployment dictionary are
 embedded. The builder includes only the needed shared numerical/message helpers
-and keyboard code, plus a SHA256 binding. Original protected builders and the
+and keyboard code. This client accepts any compatible plain JSON selected by
+path, without a trajectory binding or script/trajectory SHA256 validation.
+It parses one byte snapshot and compares input bytes before sending to detect
+changes during this run. Reports identify the actual input path and do not claim
+source verification for arbitrary selected files. Original protected builders and the
 project CLI defaults remain available. The minimal client does not claim the
 protected backend's force/TCP/watchdog monitoring or contact validation.
+
+The approved Cartesian-start extension adds `moveit_alignment`: read-only FK and
+Cartesian-path service requests, MoveIt retiming, model joint bounds and sampled
+quintic FK checks. The runtime owns the alignment/main two-goal lifecycle. S
+authorizes both stages; only confirmed arrival and stopped state allow the main
+goal. A cancellable planning worker cannot send goals, and late results are
+discarded. Both motion stages reuse the existing cancellation/stop confirmation.
+Already-at-start execution sends only the main goal. `check` remains read-only
+and reports `alignment_required` for a mismatched start. `--no-auto-start` retains
+the former refusal behavior. Connection waiting is separate from state freshness.
+The builder flattens the helper into the same code-only delivery; no new trajectory
+data or project dependency is embedded. Straight motion is for the configured tip
+link, default tool0, and does not imply an offset physical TCP also moves straight.
+Alignment joint-rate parameterization follows MoveIt's settings and defaults;
+the client does not require explicit joint acceleration limits or repeat its own
+joint-rate audit for alignment. The report records this delegation. Existing
+explicit joint-rate checks for main-trajectory speedup remain independent.
+
+The MoveIt client's optional `--sample-points` uses `MoveItPoints.resampled`
+to evaluate q/dq/ddq on its original quintic curve at uniform time samples,
+including exact endpoints, before applying speed scaling. The default keeps
+every original point. The final sampled curve is shared by transport and speedup
+checks; resampling does not inherit the original export's interpolation audit.
+Full-policy sources require a new audit/export. The direct JSON visualization
+entry `planning.visualization.json_replay` calls the same sampler and compares
+the reconstructed sent path with the original using existing FK and playback
+helpers. It reads no planning output and shows no unregistered default jaw.

@@ -2,11 +2,12 @@
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import asdict
-import importlib
 import io
 import json
 from pathlib import Path
 import tempfile
+import subprocess
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
@@ -19,8 +20,8 @@ from planning import __main__ as planning_cli
 from planning.config import Config
 from planning.infrastructure.io import Inputs
 from planning.motion_planning import execution, timing
-from planning.test_view import sample_trajectory
-from planning.visualization import pose_angles, preview, segment_map, sweep_preview, view
+from tests.test_view import sample_trajectory
+from planning.visualization import pose_angles, sweep_preview, view
 
 
 class PlanningParameterTests(unittest.TestCase):
@@ -69,6 +70,28 @@ class PlanningParameterTests(unittest.TestCase):
             with self.subTest(values=values), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 parse_parameters(self.schema(), self.save({'plan': 'a', 'out': 'b', **values}))
 
+    def test_geometry_export_cli_overrides_json_without_changing_check_mode(self):
+        for value, flag, expected in ((True, '--no-export-geometry-only', False),
+                                       (False, '--export-geometry-only', True)):
+            with self.subTest(value=value):
+                args = parse_parameters(planning_cli.build_argparser(), self.save({
+                    'export_geometry_only': value, 'check_mode': 'full'}) + [flag])
+                self.assertEqual(args.export_geometry_only, expected)
+                self.assertEqual(args.check_mode, 'full')
+        args = parse_parameters(planning_cli.build_argparser(),
+                                ['--check-mode', 'geometry_only'])
+        self.assertFalse(args.export_geometry_only)
+        self.assertEqual(args.check_mode, 'geometry_only')
+
+    def test_retired_geometry_export_names_are_rejected_before_planning(self):
+        for flags in (['--geometry-only'], ['--no-geometry-only'],
+                      self.save({'geometry_only': True})):
+            with self.subTest(flags=flags), patch.object(planning_cli, 'run') as run, \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stopped:
+                planning_cli.main(flags)
+            self.assertEqual(stopped.exception.code, 2)
+            run.assert_not_called()
+
     def test_cross_source_time_waypoint_conflicts_are_rejected(self):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             parse_parameters(self.schema(), self.save({'plan': 'a', 'out': 'b', 'time': 1.})+
@@ -105,6 +128,8 @@ class PlanningParameterTests(unittest.TestCase):
 
     def test_main_rejects_file_execution_conflicts_and_unknown_fields_before_planning(self):
         for values in ({'execute': True, 'dry_run': True}, {'execute': True, 'check_mode': 'geometry_only'},
+                       {'execute': True, 'export_geometry_only': True},
+                       {'export_geometry_only': True, 'check_mode': 'geometry_only'},
                        {'offset_mm': 1.8}, {'simple_angles_deg': [-75, -33]}):
             with self.subTest(values=values), patch.object(planning_cli, 'run') as run, \
                     redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
@@ -121,7 +146,10 @@ class PlanningParameterTests(unittest.TestCase):
                                               '--no-browser', '--port', '8766']), 0)
             self.assertEqual(create.call_args.kwargs['angles'], [6.37, 13.26, -.4])
             self.assertEqual(create.call_args.kwargs['standoff_mm'], 1.8)
-            self.assertEqual(create.call_args.kwargs['jaw_opening_deg'], 20.)
+            self.assertIsNone(create.call_args.kwargs['jaw_opening_deg'])
+            self.assertEqual(create.call_args.kwargs['perception_session'],
+                             PROJECT_ROOT/'assets/perception/sessions/20261130_162655')
+            self.assertEqual(create.call_args.kwargs['session_camera_frame'], 'color_optical')
             browser.assert_not_called()
             self.assertEqual(pose_angles.main(self.save({'no_browser': True})+['--browser']), 0)
             browser.assert_called_once()
@@ -141,15 +169,14 @@ class PlanningParameterTests(unittest.TestCase):
             self.assertEqual(show.call_args.args[-2].speed, 2.)
 
     def test_all_diagnostic_commands_accept_file_only_required_options(self):
-        for module, filename in ((preview, 'planning_preview.json'),
-                                 (sweep_preview, 'planning_preview.json'),
-                                 (segment_map, 'planning_segment_map.json')):
+        for filename, destination in (('planning_preview.json', None),
+                                      ('planning_segment_map.json', PROJECT_ROOT/'outputs/planning/segment_map')):
+            module = sweep_preview
             with self.subTest(module=module.__name__), patch.object(module, 'render', return_value=self.root/'figure.png') as render, \
                     redirect_stdout(io.StringIO()):
                 module.main(['--params', 'config/'+filename])
                 self.assertEqual(render.call_args.args[0], PROJECT_ROOT/'outputs/planning/outer_front')
-                if module is segment_map:
-                    self.assertEqual(render.call_args.args[1], PROJECT_ROOT/'outputs/planning/segment_map')
+                self.assertEqual(render.call_args.args[1], destination)
 
     def test_retiming_file_supplies_both_required_paths_and_cli_duration(self):
         report = {'fast_dynamics_verified': True, 'phase_durations_s': {}, 'motion': {'moving_internal_waypoints': 5}}
@@ -177,11 +204,13 @@ class PlanningParameterTests(unittest.TestCase):
             self.assertEqual(execution.main(flags+['--no-original-timing', '--duration', '80']), 0)
             self.assertEqual(retime.call_args.args, (self.root, 80.))
 
-    def test_compatibility_modules_share_the_configured_implementations(self):
-        for name, implementation in (('view', view), ('preview', preview), ('sweep_preview', sweep_preview),
-                                     ('segment_map', segment_map), ('execute', execution), ('retime', timing)):
-            with self.subTest(name=name):
-                self.assertIs(importlib.import_module('planning.'+name).main, implementation.main)
+    def test_canonical_commands_run_as_modules(self):
+        for module in (view, sweep_preview, execution, timing):
+            with self.subTest(module=module.__name__):
+                result = subprocess.run([sys.executable, '-B', '-m', module.__name__, '--help'],
+                                        cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('--plan', result.stdout)
 
 
 if __name__ == '__main__':
