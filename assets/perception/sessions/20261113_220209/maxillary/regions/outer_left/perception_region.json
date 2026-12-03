@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "module": "perception",
+  "jaw": "maxillary",
+  "path_base": "manifest",
+  "region": "outer_left",
+  "units": {
+    "position": "m",
+    "source": "mm"
+  },
+  "inputs": {
+    "jaw": "maxillary",
+    "scan": "../../../../../../source_cad/teeth/maxillary_scan.ply",
+    "topology": "../../../../../maxillary/gingival_line_segments.obj",
+    "prediction": "../../../../../tooth_segmentation/crosstooth_maxillary"
+  },
+  "world_from_scan_m": [
+    [
+      -0.01794713438638141,
+      0.8339157970250175,
+      -0.5515998040603779,
+      0.32728158333477847
+    ],
+    [
+      -0.9992280355938673,
+      -0.0342421630515509,
+      -0.019256353568952833,
+      -0.5731688031105937
+    ],
+    [
+      -0.03494614786408776,
+      0.5508283922799195,
+      0.8338865924139688,
+      0.18158993484713262
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "files": {
+    "geometry.json": "bae9e07e9f84ca577b230a9f6ef5edf404317a9dcc8447834b33272c82b55e2d",
+    "geometry.npz": "7cda7d8bc3ad238f83b555d3b5837e2e9891946fb0eec4bf51bf13afe5f11638",
+    "tooth_planes.json": "726aa134815cbf92b300251834fec17637f33bdf16737b09a2b680aa840aed53",
+    "tooth_lookup.npz": "d21a63e30869bed29cbbe1e6b6992889d7ba8f273df19698a7ae01f684aef01b",
+    "region_mesh.npz": "85fe551a6e1d65cbbdb31c60b7e2b8765855eefd279123de410c6c809e08807a",
+    "continuous_gingival_line.json": "8443105cf555daf76257fc7abfc8b11d80b3c46ec460bb9f00f94a687c4cfd50",
+    "continuous_gingival_line.npz": "104ef022b1f8c8f30e7db2637ded553241f4d9d5cd5ab13fb895678d029d3dbe"
+  },
+  "artifact_paths": {
+    "region_mesh.npz": "../../shared/region_mesh.npz"
+  },
+  "handeye_frame_interpretation": {
+    "mode": "color_optical",
+    "declared_camera_frame": "camera_color_frame",
+    "effective_camera_frame": "color_optical",
+    "effective_parent_frame": "wrist_3_link",
+    "raw_calibration_modified": false,
+    "ros_optical_to_stream_rotation_applied": false,
+    "evidence": "User confirmed the color_optical result; original calibration TF has not been independently verified.",
+    "handeye_matrix_name": "T_wrist3_color_optical_m",
+    "depth_matrix_name": "T_color_optical_depth_optical_m",
+    "formula": "T_base_wrist3 @ T_wrist3_color_optical @ T_color_optical_depth_optical @ T_depth_optical_scan"
+  }
+}

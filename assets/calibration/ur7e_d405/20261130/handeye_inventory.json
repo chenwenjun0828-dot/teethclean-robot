@@ -1,0 +1,65 @@
+{
+  "matrix_convention": "p_parent = R @ p_child + t",
+  "translation_unit": "m",
+  "calibrations": [
+    {
+      "label": "30",
+      "source": "config/ur7e_realsense_handeyecalibration_eye_on_hand.yaml",
+      "source_sha256": "79ebbfb89293758c519a2efcf94c511e358951a62cc5970097ac4b5884faa0b9",
+      "parameters": {
+        "eye_on_hand": true,
+        "freehand_robot_movement": false,
+        "move_group": "manipulator",
+        "move_group_namespace": "/",
+        "namespace": "/ur7e_realsense_handeyecalibration_eye_on_hand/",
+        "robot_base_frame": "base_link",
+        "robot_effector_frame": "wrist_3_link",
+        "tracking_base_frame": "camera_color_frame",
+        "tracking_marker_frame": "aruco_marker_frame"
+      },
+      "quaternion_order": "xyzw",
+      "quaternion_norm": 0.9999999999999998,
+      "T_wrist3_camera_color_frame_m": [
+        [
+          0.010852236094656076,
+          -0.9999405139357879,
+          0.0010943315670001248,
+          0.0741744077487251
+        ],
+        [
+          0.9999031232063783,
+          0.010842277699185943,
+          -0.008728643446976573,
+          -0.008232775198041574
+        ],
+        [
+          0.0087162591675876,
+          0.0011889508511394166,
+          0.9999613058623806,
+          0.02364192120279792
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "usable_as_T_base_camera": false,
+      "note": "Re-calibrated after the D405 was re-mounted on wrist_3 (2026-11-30). Same easy_handeye setup as label 25."
+    }
+  ],
+  "comparison_with_previous_mounting": {
+    "previous_label": "25",
+    "previous_source": "../20261113/handeye_25.yaml",
+    "translation_difference_mm": 43.18378177383389,
+    "rotation_difference_deg": 1.2163793007270276,
+    "interpretation": "Change of camera mounting, not an accuracy measurement. Rotation nearly unchanged, so the color_optical interpretation of label 25 carries over."
+  },
+  "missing": [
+    "capture-time base_link to wrist_3_link pose",
+    "verified camera_color_frame to depth optical TF",
+    "camera device and mounting identity confirmation"
+  ],
+  "status": "handeye_only_not_ready_for_base_export"
+}

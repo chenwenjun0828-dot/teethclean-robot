@@ -1,0 +1,421 @@
+{
+  "schema_version": 1,
+  "module": "perception",
+  "purpose": "geometry_input_for_downstream_planning",
+  "path_base": "manifest",
+  "coordinate_frame": "controller_base",
+  "position_unit": "m",
+  "kinematics_status": "nominal_factory_correction_not_applied",
+  "region_boundaries_approved": false,
+  "robot_execution_allowed": false,
+  "cross_region_connections": false,
+  "documentation": "README.md",
+  "supersedes_session": "20261113_220209",
+  "calibration_sources": {
+    "handeye_30.yaml": {
+      "path": "../../../calibration/ur7e_d405/20261130/handeye_30.yaml",
+      "sha256": "79ebbfb89293758c519a2efcf94c511e358951a62cc5970097ac4b5884faa0b9"
+    },
+    "handeye_inventory.json": {
+      "path": "../../../calibration/ur7e_d405/20261130/handeye_inventory.json",
+      "sha256": "95846a5cc3db7111d656149346e8453bb7b98dc42d32b6f0e7c2b451e01ba050"
+    },
+    "camera_extrinsics.json": {
+      "path": "../../../calibration/ur7e_d405/20261130/camera_extrinsics.json",
+      "sha256": "4f946e74ffe2e24ea0d41196c464a8cd7bccee0ea822234205fb50a7aad974ff"
+    },
+    "robot_joint_observation.json": {
+      "path": "robot_joint_observation.json",
+      "sha256": "fc3f0f169f0fec76aea6487ffec4f4847f09027a6b3f1856ff6b0fcacf5bffd5"
+    },
+    "fk_report.json": {
+      "path": "fk_report.json",
+      "sha256": "c587d55554eeb87d628c67fb9a80862633778bc512bf446597c6e517192f0100"
+    }
+  },
+  "shared_transforms": {
+    "T_controller_base_wrist3_nominal_m": {
+      "path": "transforms/T_controller_base_wrist3_nominal_m.npy",
+      "sha256": "e165fdec7c6ccf4cbe5e1fb720a618d277fd6a43415556dc2dd5c3f3fd474eff"
+    },
+    "T_base_link_wrist3_nominal_m": {
+      "path": "transforms/T_base_link_wrist3_nominal_m.npy",
+      "sha256": "159f4069db54ea6dc2dacc3a543de2e03fd2a8ae40a33a04317beb7dbe7c53c4"
+    },
+    "T_wrist3_color_optical_m": {
+      "path": "transforms/T_wrist3_color_optical_m.npy",
+      "sha256": "74561d01a7569284b2d349602057547bebd00f933800b2fa222611ef4e75b599"
+    },
+    "T_color_optical_depth_optical_m": {
+      "path": "transforms/T_color_optical_depth_optical_m.npy",
+      "sha256": "46abf36104a8d8f4bf680014012c9bab8f07a5c52fa5a73a2845990a536aa674"
+    },
+    "T_controller_base_depth_optical_nominal_m": {
+      "path": "transforms/T_controller_base_depth_optical_nominal_m.npy",
+      "sha256": "c0ef50f52ecd2326eb6a1c2839784201b83d6cba3f4fa59a113de7ff964afa26"
+    },
+    "T_base_link_depth_optical_nominal_m": {
+      "path": "transforms/T_base_link_depth_optical_nominal_m.npy",
+      "sha256": "0e66213a765b573d4bde86b7e55c2df4a155b1234888f6ab05d69c958f66cbc8"
+    }
+  },
+  "jaws": {
+    "mandibular": {
+      "region_order": [
+        "outer_left",
+        "outer_front",
+        "outer_right",
+        "inner_right",
+        "inner_front",
+        "inner_left"
+      ],
+      "regions": {
+        "outer_left": {
+          "points": 416,
+          "position_unit": "m",
+          "coordinate_frame": "controller_base",
+          "endpoint_trim_mm": 1.0,
+          "retained_length_mm": 44.59988146160947,
+          "files": {
+            "points_csv": {
+              "path": "mandibular/regions/outer_left/points_controller_base_nominal_m.csv",
+              "sha256": "eba3b453985eadcd58aabbb38d670c4c794e44755d12431f1a9ce56d39cdc378"
+            },
+            "geometry_npz": {
+              "path": "mandibular/regions/outer_left/region_controller_base_nominal.npz",
+              "sha256": "9244834ec5345870c923aa4d906dca9f73ac4f6cb11c3818be9ccd9f045ddb4c"
+            },
+            "prepared_region": {
+              "path": "mandibular/regions/outer_left/perception_region.json",
+              "sha256": "1b29424399273893c0779ab905864462c2bf5c13a2e98c3964d5df9df606f27a"
+            },
+            "coordinate_metadata": {
+              "path": "mandibular/regions/outer_left/base_coordinates.json",
+              "sha256": "8e2ffaf369e0898e7184596a55f657d332606831882310cbd195c19106a3f2c0"
+            }
+          }
+        },
+        "outer_front": {
+          "points": 430,
+          "position_unit": "m",
+          "coordinate_frame": "controller_base",
+          "endpoint_trim_mm": 1.0,
+          "retained_length_mm": 52.5867502056031,
+          "files": {
+            "points_csv": {
+              "path": "mandibular/regions/outer_front/points_controller_base_nominal_m.csv",
+              "sha256": "34f0ff940532730b3b52d786bff38a7f528cfc98349f8cdc28fe250ab014a4d5"
+            },
+            "geometry_npz": {
+              "path": "mandibular/regions/outer_front/region_controller_base_nominal.npz",
+              "sha256": "ff3771b921743522b7c218ed85fbaab9aca82d85711914fb6f417ecfeada4b5e"
+            },
+            "prepared_region": {
+              "path": "mandibular/regions/outer_front/perception_region.json",
+              "sha256": "df73201093cd64040d568d1c8580bdbcdde54804ac0f400adbb2bba06c2be495"
+            },
+            "coordinate_metadata": {
+              "path": "mandibular/regions/outer_front/base_coordinates.json",
+              "sha256": "a9cb53625e2afdca4fc25cc977b3ca71ebea7c3c7f573c300cef236a7c0df3b8"
+            }
+          }
+        },
+        "outer_right": {
+          "points": 479,
+          "position_unit": "m",
+          "coordinate_frame": "controller_base",
+          "endpoint_trim_mm": 1.0,
+          "retained_length_mm": 60.78347209814338,
+          "files": {
+            "points_csv": {
+              "path": "mandibular/regions/outer_right/points_controller_base_nominal_m.csv",
+              "sha256": "c5db89210eade3e7d189d1f5c99c0ef947e01f31d5f7925f3e3e3b01836a7bc5"
+            },
+            "geometry_npz": {
+              "path": "mandibular/regions/outer_right/region_controller_base_nominal.npz",
+              "sha256": "e6270fb2bf73734d9c443700ed42777fb3293b6f890fcf7428894da2c69da22a"
+            },
+            "prepared_region": {
+              "path": "mandibular/regions/outer_right/perception_region.json",
+              "sha256": "b1fed84809e108fe4e29536b8aa189538901713762846350f9e1d930f0d21afc"
+            },
+            "coordinate_metadata": {
+              "path": "mandibular/regions/outer_right/base_coordinates.json",
+              "sha256": "24c2d25d295850b6d1178392c0d526120d9e0961c99785571e6fecf6dce8e7d4"
+            }
+          }
+        },
+        "inner_right": {
+          "points": 416,
+          "position_unit": "m",
+          "coordinate_frame": "controller_base",
+          "endpoint_trim_mm": 1.0,
+          "retained_length_mm": 53.40664627564119,
+          "files": {
+            "points_csv": {
+              "path": "mandibular/regions/inner_right/points_controller_base_nominal_m.csv",
+              "sha256": "11389716e0417dd832009db2f9e6b1470f3a6c03149c31d839175bdf90c35181"
+            },
+            "geometry_npz": {
+              "path": "mandibular/regions/inner_right/region_controller_base_nominal.npz",
+              "sha256": "5cae1bdc4226a25ddd6db25d51f32579027d1441eabd1a07752ba1e4e5096aa5"
+            },
+            "prepared_region": {
+              "path": "mandibular/regions/inner_right/perception_region.json",
+              "sha256": "523a2137b6b2700b669b2e81bba60714a56a2667929adf15d4e052da3d120c7e"
+            },
+            "coordinate_metadata": {
+              "path": "mandibular/regions/inner_right/base_coordinates.json",
+              "sha256": "03344658fea9703640cd9098511990df9cc46aa5be11f22bf12a8577ce21f8a8"
+            }
+          }
+        },
+        "inner_front": {
+          "points": 553,
+          "position_unit": "m",
+          "coordinate_frame": "controller_base",
+          "endpoint_trim_mm": 1.0,
+          "retained_length_mm": 57.329596498038924,
+          "files": {
+            "points_csv": {
+              "path": "mandibular/regions/inner_front/points_controller_base_nominal_m.csv",
+              "sha256": "dc67e291795eccb3ff82c12c789a4b1abba25366b40fac75156b745170535db6"
+            },
+            "geometry_npz": {
+              "path": "mandibular/regions/inner_front/region_controller_base_nominal.npz",
+              "sha256": "1a1f1bb5f961a683d9af7a1048b3f640365f6cc64f133068b037e716f74f70bc"
+            },
+            "prepared_region": {
+              "path": "mandibular/regions/inner_front/perception_region.json",
+              "sha256": "91ce925d449811d6a247cd2cdc401402359c0ef6a9905803b0204aff8c255ad9"
+            },
+            "coordinate_metadata": {
+              "path": "mandibular/regions/inner_front/base_coordinates.json",
+              "sha256": "4bb19f649c1167e017e7195896e477557b105e49635d2c694f6f7b30b1fecca3"
+            }
+          }
+        },
+        "inner_left": {
+          "points": 417,
+          "position_unit": "m",
+          "coordinate_frame": "controller_base",
+          "endpoint_trim_mm": 1.0,
+          "retained_length_mm": 47.39214503064254,
+          "files": {
+            "points_csv": {
+              "path": "mandibular/regions/inner_left/points_controller_base_nominal_m.csv",
+              "sha256": "a6dc0d1ccbcfa688aea60b8245584ead22d2b02a7af09df8fe9bbe81d71a3a63"
+            },
+            "geometry_npz": {
+              "path": "mandibular/regions/inner_left/region_controller_base_nominal.npz",
+              "sha256": "aba5d0db03359e6dcdda8e445cab0ad887fe2df54e0d0da57cfecd98bc145d2f"
+            },
+            "prepared_region": {
+              "path": "mandibular/regions/inner_left/perception_region.json",
+              "sha256": "871a9d92b8d75cf32597c49a7067a575423841bd14671404cb49f2ceb4ef3581"
+            },
+            "coordinate_metadata": {
+              "path": "mandibular/regions/inner_left/base_coordinates.json",
+              "sha256": "b4bfedeccfda8d31dc348e40a7d74d64f54be1b7b53810390760a133e023b26e"
+            }
+          }
+        }
+      },
+      "total_points": 2711,
+      "shared_artifacts": {
+        "region_mesh": {
+          "path": "mandibular/shared/region_mesh.npz",
+          "sha256": "9ce661eee27d11151d225f0cf01222070d50114930a4fddaa042df36d8f407a3"
+        }
+      }
+    },
+    "maxillary": {
+      "region_order": [
+        "outer_left",
+        "outer_front",
+        "outer_right",
+        "inner_right",
+        "inner_front",
+        "inner_left"
+      ],
+      "regions": {
+        "outer_left": {
+          "points": 323,
+          "position_unit": "m",
+          "coordinate_frame": "controller_base",
+          "endpoint_trim_mm": 0.25,
+          "retained_length_mm": 44.13741834153933,
+          "files": {
+            "points_csv": {
+              "path": "maxillary/regions/outer_left/points_controller_base_nominal_m.csv",
+              "sha256": "87d49a4991416fdfcdbe1169054b2360f93bcffe99f0d6a2b8f68db9935ca329"
+            },
+            "geometry_npz": {
+              "path": "maxillary/regions/outer_left/region_controller_base_nominal.npz",
+              "sha256": "5fb2de074e26f158606d37f58d1288e69f1f4224f1474327aadd4a413d291e40"
+            },
+            "prepared_region": {
+              "path": "maxillary/regions/outer_left/perception_region.json",
+              "sha256": "95ca7cef4cbf52112803093151ed93b340ed4966edacc2ec37967292d3046e90"
+            },
+            "coordinate_metadata": {
+              "path": "maxillary/regions/outer_left/base_coordinates.json",
+              "sha256": "d2734cbe01554abb3be4024239f9caf173a59f557174d6a95504f907bc6d7881"
+            }
+          }
+        },
+        "outer_front": {
+          "points": 315,
+          "position_unit": "m",
+          "coordinate_frame": "controller_base",
+          "endpoint_trim_mm": 0.25,
+          "retained_length_mm": 51.4605242935577,
+          "files": {
+            "points_csv": {
+              "path": "maxillary/regions/outer_front/points_controller_base_nominal_m.csv",
+              "sha256": "cced91a6bc8b959ec8f580e039721a4ca616ffd6979a77e5140ba14eaa9ab6a4"
+            },
+            "geometry_npz": {
+              "path": "maxillary/regions/outer_front/region_controller_base_nominal.npz",
+              "sha256": "95b51caba34efc42e228dd2d0c8773f125a247f30e3b0b44a8e45f7fa82209d4"
+            },
+            "prepared_region": {
+              "path": "maxillary/regions/outer_front/perception_region.json",
+              "sha256": "abef0dcbcff94d2e4f5b23326c0585603d5505e8c1e8539d5ebd40399e493fec"
+            },
+            "coordinate_metadata": {
+              "path": "maxillary/regions/outer_front/base_coordinates.json",
+              "sha256": "bb4895d93a3264dd076facb71ce984a76b98796e6da62c37e746a392e10db399"
+            }
+          }
+        },
+        "outer_right": {
+          "points": 486,
+          "position_unit": "m",
+          "coordinate_frame": "controller_base",
+          "endpoint_trim_mm": 0.25,
+          "retained_length_mm": 60.51915352532578,
+          "files": {
+            "points_csv": {
+              "path": "maxillary/regions/outer_right/points_controller_base_nominal_m.csv",
+              "sha256": "92303f348e33e53b18e0c36d6de6c1a48bde9566c7d3ed88a5b833fdc0fc9700"
+            },
+            "geometry_npz": {
+              "path": "maxillary/regions/outer_right/region_controller_base_nominal.npz",
+              "sha256": "7d670a03cf85775121daed0caf5d608f127f4298c9fdf6ec90ee2010f5ea4e86"
+            },
+            "prepared_region": {
+              "path": "maxillary/regions/outer_right/perception_region.json",
+              "sha256": "cc13b69d1392086b5c066c6c38b468c0b01a8a819eac8b69b2887a355c3cbeb7"
+            },
+            "coordinate_metadata": {
+              "path": "maxillary/regions/outer_right/base_coordinates.json",
+              "sha256": "42f226a257e8cbf9ca6adf4d3759f5e18b9f75a9455749f596d889d3ac896726"
+            }
+          }
+        },
+        "inner_right": {
+          "points": 305,
+          "position_unit": "m",
+          "coordinate_frame": "controller_base",
+          "endpoint_trim_mm": 0.25,
+          "retained_length_mm": 43.94487650197096,
+          "files": {
+            "points_csv": {
+              "path": "maxillary/regions/inner_right/points_controller_base_nominal_m.csv",
+              "sha256": "0012bb3d8b216cbd4610d24c17c046389af6a6213a66f103c041bab21c9d661d"
+            },
+            "geometry_npz": {
+              "path": "maxillary/regions/inner_right/region_controller_base_nominal.npz",
+              "sha256": "43ecae0f980afcb28de94895efd787a860efe25ae1827342858254e4fa9c48a5"
+            },
+            "prepared_region": {
+              "path": "maxillary/regions/inner_right/perception_region.json",
+              "sha256": "1678a8327a31219a2f8687252433c112d02eaacdac203cdc945b7129cabc6a86"
+            },
+            "coordinate_metadata": {
+              "path": "maxillary/regions/inner_right/base_coordinates.json",
+              "sha256": "b90fd8a283642c8b1e44fc09759bffd89e6e66261da38fd7dfd7b061c5044d8b"
+            }
+          }
+        },
+        "inner_front": {
+          "points": 279,
+          "position_unit": "m",
+          "coordinate_frame": "controller_base",
+          "endpoint_trim_mm": 0.25,
+          "retained_length_mm": 38.21080333950533,
+          "files": {
+            "points_csv": {
+              "path": "maxillary/regions/inner_front/points_controller_base_nominal_m.csv",
+              "sha256": "cdd452fdcd9b60261156094e344e052b4d77ff0b8d1cad3445bdffca6dd5eacf"
+            },
+            "geometry_npz": {
+              "path": "maxillary/regions/inner_front/region_controller_base_nominal.npz",
+              "sha256": "4ba28fcd5cb0ac81f522b15751bc74eeb9307a86963aa2739784820dce8e4980"
+            },
+            "prepared_region": {
+              "path": "maxillary/regions/inner_front/perception_region.json",
+              "sha256": "e76b6acab1f73c35bdf9b399dc7578bf0fd3655ad21622296a74b79321c751be"
+            },
+            "coordinate_metadata": {
+              "path": "maxillary/regions/inner_front/base_coordinates.json",
+              "sha256": "05f5f4fc15b9337fae3c423821e719548f34c03d16e645963d54735ed71ae36e"
+            }
+          }
+        },
+        "inner_left": {
+          "points": 276,
+          "position_unit": "m",
+          "coordinate_frame": "controller_base",
+          "endpoint_trim_mm": 0.25,
+          "retained_length_mm": 41.9625878912767,
+          "files": {
+            "points_csv": {
+              "path": "maxillary/regions/inner_left/points_controller_base_nominal_m.csv",
+              "sha256": "f70eed1c42c6f310ab9abd49a3608e8473e9d84b178ca7afbe88bdc808e68adb"
+            },
+            "geometry_npz": {
+              "path": "maxillary/regions/inner_left/region_controller_base_nominal.npz",
+              "sha256": "3a0601785f664212e08dbcd43d1c0d64edf71bbb70f781454f39557a4180c598"
+            },
+            "prepared_region": {
+              "path": "maxillary/regions/inner_left/perception_region.json",
+              "sha256": "2df46525bcb60780cdaeba7ce77af27226d94363e2cebedd7a011ed0abc4e0b4"
+            },
+            "coordinate_metadata": {
+              "path": "maxillary/regions/inner_left/base_coordinates.json",
+              "sha256": "bd388c59a13a0d75f29c0ea8499d05e8437c395ae9f254f75c5d85791dca4df4"
+            }
+          }
+        }
+      },
+      "total_points": 1984,
+      "shared_artifacts": {
+        "region_mesh": {
+          "path": "maxillary/shared/region_mesh.npz",
+          "sha256": "85fe551a6e1d65cbbdb31c60b7e2b8765855eefd279123de410c6c809e08807a"
+        }
+      }
+    }
+  },
+  "status": "stable_planning_input_snapshot",
+  "canonical_documentation": "../../../../docs/integration/2026-11-13-perception-handoff.md",
+  "handeye_frame_interpretation": {
+    "mode": "color_optical",
+    "declared_camera_frame": "camera_color_frame",
+    "effective_camera_frame": "color_optical",
+    "effective_parent_frame": "wrist_3_link",
+    "raw_calibration_modified": false,
+    "ros_optical_to_stream_rotation_applied": false,
+    "evidence": "User confirmed the color_optical result; original calibration TF has not been independently verified.",
+    "handeye_matrix_name": "T_wrist3_color_optical_m",
+    "depth_matrix_name": "T_color_optical_depth_optical_m",
+    "formula": "T_base_wrist3 @ T_wrist3_color_optical @ T_color_optical_depth_optical @ T_depth_optical_scan"
+  },
+  "handeye_label": "30",
+  "raw_capture_included": false,
+  "source_conversion_id": "conversion",
+  "storage": "compact_planning_only_shared_jaw_mesh",
+  "documentation_sha256": "88ef343800cfde64239f66405ab8af3b564fe5ed2ab31268d370d4969f11dbcb"
+}

@@ -1,6 +1,14 @@
 # 牙齿点云配准算法开发
 
+真实点云的人工配准统一入口是 `python -m perception.registration.manual_real`，支持连接 D405
+采集、文件选择框或指定已有 PLY；历史 `4.ply` 已作为仓库样例导入。
+具体命令、单位/坐标系与结果格式见 [人工配准接口](MANUAL_REAL.md)。
+
 局部 RGB-D 牙齿点云与完整口扫模型的配准实现统一放在本目录。
+
+固定外置 D405 的真机采集、离线配准、检查点评价和实时化限制见
+[真机验证指南](../REAL_CAMERA.md)。入口为 `python -m perception.real`，
+与下文现有仿真入口并存；未提供相机到基座的标定时仅输出相机坐标。
 
 | 文件 | 职责 |
 | --- | --- |
@@ -14,6 +22,19 @@
 | `__init__.py` | 提供统一的算法和流程接口，按需加载实现 |
 
 ## 开发与调用
+
+### 上下颌配准叠加查看
+
+运行 `python -m perception.registration.view_overlay`，在同一个可旋转、缩放、平移的
+Open3D 窗口中查看上颌（橙色）、下颌（青色）与原始 RGB 相机点云。
+默认使用 2026-11-30 同帧采集的两颌已有配准结果，坐标为相机坐标、单位毫米，不重新配准。
+相机保留原始 RGB，以 70–300 mm 深度过滤远背景，不使用牙齿 ROI 裁剪；默认视角显示完整头部。
+可通过 `--min-depth-mm` 和 `--max-depth-mm` 调整深度范围；只过滤显示副本，不修改原始数据。
+按 `1/2/3` 切换上颌/下颌/相机，`R` 恢复全头视角，`+/-` 调节点大小，`Q` 退出。
+鼠标左键拖动旋转、滚轮缩放、中键拖动平移。
+可用 `--upper-dir`、`--lower-dir` 指定包含 capture 与 registration 的会话目录；
+`--check-only` 只检查和加载数据。两颌必须具有相同采集 ID、原始点云哈希与光学坐标系。
+现有配准结果尚未经独立精度验证。
 
 完整采集配准流程继续由 `perception/workflow.py` 调用 `register_capture`：
 
@@ -107,7 +128,7 @@ registered_points = transform_points(scan_points_mm, T_camera_scan)
 
 ```powershell
 .\.venv\Scripts\python.exe -m perception.registration `
-  --scan '.\models\2026615-gch\2026615-gch病例-mandibular.ply' `
+  --scan '.\assets\source_cad\teeth\mandibular_scan.ply' `
   --camera '.\outputs\global_camera_registration\capture_002\camera_mm.ply' `
   --out '.\outputs\automatic_registration\my_run' `
   --voxel-mm 0.5 --no-view
