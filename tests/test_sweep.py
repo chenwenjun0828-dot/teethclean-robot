@@ -253,7 +253,7 @@ class SweepAuditTests(unittest.TestCase):
                     s = q[0]; pose = np.eye(4)
                     normal = path.normal(s)
                     if self.wrong and s > path.end/2: normal = np.array([0., 1., 0.])
-                    pose[:3, :3] = tool_rotation(path.evaluate(s, 1), normal)
+                    pose[:3, :3] = tool_rotation(normal)
                     pose[:3, 3] = path.position(s, .0015)
                     return pose
             robot = Robot()

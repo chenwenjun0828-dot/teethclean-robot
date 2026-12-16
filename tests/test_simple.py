@@ -85,7 +85,7 @@ class SimplePlanningTests(unittest.TestCase):
         world[:3, :3] = Rotation.from_euler('xyz', [20., -30., 15.], degrees=True).as_matrix()
         path = build_reference(self.geometry, self.cfg, self.options, 1., world=world)
         target = target_at(path, 0., -120., world, self.cfg)
-        expected = tool_rotation([1, 0, 0], world[:3, :3]@path.anchor_normal, 35., -120., -20.)
+        expected = tool_rotation(world[:3, :3]@path.anchor_normal, 35., -120., -20.)
         np.testing.assert_allclose(target[:3, :3], expected, atol=1e-12)
         with self.assertRaisesRegex(ValueError, 'gravity differs'):
             target_at(path, 0., -120., np.eye(4), self.cfg)

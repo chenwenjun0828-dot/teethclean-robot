@@ -18,10 +18,9 @@ DEFAULT_JOINT_STEP_RAD = .3
 GEOMETRY_ONLY_STATUS = 'geometry_only_verified'
 
 
-def run_tracking(registration_dir, jaw='mandibular', path_index=0, offset_mm=1.5,
-                 speed_mm_s=15., collision_mode='mesh', headless=False, output_dir=None,
-                 topology_path=None, record_gif=False, model_data=None,
-                 max_orientation_step_deg=None, prediction_dir=None,
+def run_tracking(registration_dir, jaw='mandibular', *, offset_mm=1.5,
+                 speed_mm_s=15., headless=False, output_dir=None,
+                 topology_path=None, model_data=None, max_orientation_step_deg=None,
                  fixed_roll_deg=None, joint_step_rad=DEFAULT_JOINT_STEP_RAD,
                  tilt_deg=15., tilt_azimuth_deg=0., region='outer_front', pose_angles_deg=None,
                  sweep_trim_mm=1., duration_s=None, jaw_opening_deg=None,
@@ -56,12 +55,6 @@ def run_tracking(registration_dir, jaw='mandibular', path_index=0, offset_mm=1.5
                  transfer_speed_mm_s=transfer_speed_mm_s)
     if model_data is None or output_dir is None:
         raise ValueError('Tracking requires the capture scene and an output directory')
-    if path_index != 0:
-        raise ValueError('Select one of the six canonical regions with region; path-index is retired')
-    if collision_mode != 'mesh':
-        raise ValueError('Use collision-mode mesh: the rebuilt planner checks actual tooth meshes')
-    if record_gif:
-        raise ValueError('GIF export is retired; use the planning viewer for the new trajectory')
     tracking_started = perf_counter()
     registration_dir = Path(registration_dir)
     registration = json.loads((registration_dir/'registration_report.json').read_text(encoding='utf-8-sig'))
@@ -70,7 +63,6 @@ def run_tracking(registration_dir, jaw='mandibular', path_index=0, offset_mm=1.5
     if not inputs.scan.is_absolute(): inputs.scan = ROOT/inputs.scan
     inputs.topology = Path(topology_path) if topology_path else Path(registration['config'][jaw+'_line']).parent/'gingival_line_segments.obj'
     if not inputs.topology.is_absolute(): inputs.topology = ROOT/inputs.topology
-    if prediction_dir is not None: inputs.prediction = Path(prediction_dir)
     from perception.regions import PreparedRegion
     if isinstance(perception_result, PreparedRegion):
         prepared = perception_result
@@ -118,20 +110,16 @@ def run_tracking(registration_dir, jaw='mandibular', path_index=0, offset_mm=1.5
         world_from_scan=bundle.world_from_scan, model_data=model_data,
         sweep_options=options, jaw_opening_deg=jaw_opening_deg, duration_s=duration_s)
     planning_wall_time_s = perf_counter() - planning_started
-    if geometry_only:
-        # No clearance was measured and no dynamics run happened, so only a
-        # completed geometry-only verification may continue.
-        if trajectory is None or report.get('status') != GEOMETRY_ONLY_STATUS:
-            reasons = dict.fromkeys(attempt['reason'] for attempt in report.get('attempts', [])
-                                    if attempt.get('reason'))
-            detail = (report.get('error') or report.get('failure')
-                      or '; '.join(reasons) or report.get('status'))
-            raise ValueError(f'No reachable {region}-region {planning_mode} geometry-only plan: {detail}')
-    elif trajectory is None or not report.get('execution_ready'):
+    # Geometry-only checks require their completion status, never execution readiness.
+    if (trajectory is None
+            or (report.get('status') != GEOMETRY_ONLY_STATUS if geometry_only
+                else not report.get('execution_ready'))):
         reasons = dict.fromkeys(attempt['reason'] for attempt in report.get('attempts', [])
                                 if attempt.get('reason'))
         detail = (report.get('error') or report.get('failure')
                   or '; '.join(reasons) or report.get('status'))
+        if geometry_only:
+            raise ValueError(f'No reachable {region}-region {planning_mode} geometry-only plan: {detail}')
         raise ValueError(f'No executable {region}-region {planning_mode} plan: {detail}')
     if report.get('path_kind') != continuous_path_kind(region):
         raise ValueError('Continuous planning returned a different path kind')

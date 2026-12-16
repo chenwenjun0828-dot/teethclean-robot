@@ -209,7 +209,7 @@ class PosePreview:
                 raise ValueError('Picked surface requires a finite point and normal')
             position, normal_world = picked[:3]*.001+self.origin, unit(picked[3:])
             pose = np.eye(4)
-            pose[:3, :3] = tool_rotation(None, normal_world, angles[0], angles[2], angles[1])
+            pose[:3, :3] = tool_rotation(normal_world, angles[0], angles[2], angles[1])
             pose[:3, 3] = position + normal_world*standoff_mm*.001
             frame = gravity_frame(-normal_world)
             point = (position-self.world[:3, 3]) @ self.world[:3, :3]

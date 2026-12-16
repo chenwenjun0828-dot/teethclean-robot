@@ -18,8 +18,7 @@ from perception.regions import PreparedRegion, prepare_region
 from perception.sessions import CAMERA_FRAMES, DEFAULT_SESSION_CAMERA_FRAME
 from perception.regions.result import resolve_regional_dataset, validate_region_inputs
 from pipeline.oral import jaw_overrides, load_jaw_settings
-from pipeline.contracts import OutputPolicy
-from pipeline.parameters import add_parameter_file, parse_parameters
+from pipeline.parameters import OutputPolicy, add_parameter_file, parse_parameters
 
 
 def build_argparser() -> argparse.ArgumentParser:

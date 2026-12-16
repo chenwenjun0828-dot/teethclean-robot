@@ -1,5 +1,8 @@
 # Pipeline
 
+已有真机配准结果时，使用 [四档工作站文件生成入口](real_robot/README.md)。
+`python -m pipeline.real_robot "<session 目录>"` 直接读取 optical 发布包，逐档规划 0、1、2、3 mm，离线运行，不触发硬件。
+
 `pipeline.run` 是当前仿真项目的端到端入口。它只负责组织阶段，不在 planning 中重构牙龈线。
 
 ## 阶段
@@ -10,6 +13,20 @@
 4. `control.position.execute` 执行已验证的轨迹并记录跟踪误差和碰撞状态。
 
 `pipeline.run` 直接调用感知入口，再通过 `pipeline.tracking` 衔接规划与位置控制。
+
+未使用的阶段包装和空工具包已移除，不再维护 `pipeline.stages` 或 `pipeline.tools`。
+实际报告仍由主流程生成并保存；共享的输出策略校验已合并到 `parameters.py`。
+`OutputPolicy` 导入使用 `pipeline.parameters.OutputPolicy`，旧 `pipeline.contracts` 已移除。
+
+口腔和下颌设置统一读写 `config/oral_settings.py` 的 `MOUTH`、`JAW` 字面量字典，
+不再接受旧 JSON 配置。自定义配置应复制该文件后修改；保存一组仍保留另一组及注释。
+
+Python 调用使用 `run_pipeline(jaw, scan, config_path, output_dir, **选项)` 或
+`run_tracking(registration_dir, jaw, **选项)`，稳定前缀后的选项必须写为关键字。
+旧的 `path_index`、`collision_mode`、`record_gif` 已移除；区域由 `region` 选择，
+网格碰撞策略固定，检查范围仍由 `check_mode` 选择，动画导出使用规划查看器。
+tracking 不再接受无效的 `prediction_dir`；Pipeline/感知入口的同名选项继续有效。
+旧位置参数和旧关键字会明确报错，不会被自动映射到其他参数；CLI 用法保持不变。
 
 ## 当前运行
 

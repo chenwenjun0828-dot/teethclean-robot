@@ -1,10 +1,23 @@
-"""Load command JSON parameters using each CLI's existing argparse schema."""
+"""Shared CLI parameter loading and run output policy."""
 import argparse
+from dataclasses import dataclass
 import json
 import math
 from pathlib import Path
 
 from pipeline.simulation import PROJECT_ROOT
+
+
+@dataclass(frozen=True)
+class OutputPolicy:
+    """Controls filesystem side effects for a run."""
+
+    no_output: bool = False
+    dry_run: bool = False
+
+    def __post_init__(self) -> None:
+        if self.no_output and self.dry_run:
+            raise ValueError("--no-output and --dry-run are mutually exclusive")
 
 
 def add_parameter_file(parser):

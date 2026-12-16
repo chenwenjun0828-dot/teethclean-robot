@@ -43,7 +43,7 @@ class LocalSurfacePlanningTests(unittest.TestCase):
                 np.testing.assert_equal(actual[key], expected[key])
         self.assertGreater(np.linalg.norm(path.rotation(0.)-path.rotation(path.end)), .1)
         for s in np.linspace(0., path.end, 31):
-            expected = pose_at(path.evaluate(s), path.evaluate(s, 1), path.normal(s), 50., world, self.cfg)
+            expected = pose_at(path.evaluate(s), path.normal(s), 50., world, self.cfg)
             np.testing.assert_allclose(target_at(path, s, 50., world, self.cfg), expected, atol=1e-12)
             np.testing.assert_allclose(path.measured_offset(path.rotation(s), s), 0., atol=1e-10)
 

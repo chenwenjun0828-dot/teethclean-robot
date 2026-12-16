@@ -35,7 +35,7 @@ class MountAndPoseTests(unittest.TestCase):
 
     def test_prescribed_tilt_and_invalid_boundaries(self):
         for angle in (5., 15., 30., 55.):
-            result = pose_at(np.zeros(3), [1, 0, .2], [0, 1, 0], -141.,
+            result = pose_at(np.zeros(3), [0, 1, 0], -141.,
                              np.eye(4), Config(tilt_deg=angle))
             self.assertAlmostEqual(normal_angle(result[:3, :3], [0, 1, 0]), angle)
         for angle in (-181., 181.):
@@ -144,7 +144,7 @@ class ContinuousMotionTests(unittest.TestCase):
             class FakeRobot:
                 def fk(self, joints, full=False):
                     pose = np.eye(4)
-                    pose[:3, :3] = tool_rotation(reference.evaluate(joints[0], 1), reference.normal(joints[0]))
+                    pose[:3, :3] = tool_rotation(reference.normal(joints[0]))
                     pose[:3, 3] = reference.position(joints[0], .0015)+[0, joints[1], 0]
                     return pose
             with self.assertRaisesRegex(RuntimeError, 'Independent trace audit'):

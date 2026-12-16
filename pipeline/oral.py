@@ -8,13 +8,11 @@ from __future__ import annotations
 import argparse
 import ast
 from dataclasses import asdict, dataclass, replace
-import json
 from pathlib import Path
 from pprint import pformat
 from queue import Empty, SimpleQueue
 import sys
 import time
-import xml.etree.ElementTree as ET
 
 import mujoco
 import numpy as np
@@ -36,43 +34,41 @@ def _assignment(source, section):
 
 def load_section(section, path=CONFIG_PATH):
     path = Path(path)
+    if path.suffix.lower() != '.py':
+        raise ValueError('Oral settings require a .py configuration with MOUTH/JAW dictionaries')
     source = path.read_text(encoding='utf-8-sig')
-    # Explicit legacy JSON paths remain available to callers with old files.
-    if path.suffix.lower() == '.json':
-        return json.loads(source)
     return ast.literal_eval(_assignment(source, section))
 
 def save_section(section, values, path=CONFIG_PATH):
     """Atomically update one group, retaining other parameters and comments."""
     path = Path(path)
+    if path.suffix.lower() != '.py':
+        raise ValueError('Oral settings require a .py configuration with MOUTH/JAW dictionaries')
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.suffix.lower() == '.json':
-        source = json.dumps(values, indent=2, allow_nan=False) + '\n'
+    source = path.read_text(encoding='utf-8-sig')
+    node = _assignment(source, section)
+    current = ast.literal_eval(node)
+    lines = source.splitlines(keepends=True)
+
+    def offset(line, column):
+        # AST column offsets are UTF-8 bytes, including for Chinese text.
+        return (sum(map(len, lines[:line-1])) +
+                len(lines[line-1].encode('utf-8')[:column].decode('utf-8')))
+
+    replacements = []
+    if current.keys() == values.keys():
+        for key, value in zip(node.keys, node.values):
+            replacements.append((offset(value.lineno, value.col_offset),
+                                 offset(value.end_lineno, value.end_col_offset),
+                                 repr(values[ast.literal_eval(key)])))
     else:
-        source = path.read_text(encoding='utf-8-sig')
-        node = _assignment(source, section)
-        current = ast.literal_eval(node)
-        lines = source.splitlines(keepends=True)
-
-        def offset(line, column):
-            # AST column offsets are UTF-8 bytes, including for Chinese text.
-            return (sum(map(len, lines[:line-1])) +
-                    len(lines[line-1].encode('utf-8')[:column].decode('utf-8')))
-
-        replacements = []
-        if current.keys() == values.keys():
-            for key, value in zip(node.keys, node.values):
-                replacements.append((offset(value.lineno, value.col_offset),
-                                     offset(value.end_lineno, value.end_col_offset),
-                                     repr(values[ast.literal_eval(key)])))
-        else:
-            replacements.append((offset(node.lineno, node.col_offset),
-                                 offset(node.end_lineno, node.end_col_offset),
-                                 pformat(values, sort_dicts=False)))
-        for start, end, value in sorted(replacements, reverse=True):
-            source = source[:start] + value + source[end:]
-        # Verify the generated configuration before replacing the original.
-        ast.literal_eval(_assignment(source, section))
+        replacements.append((offset(node.lineno, node.col_offset),
+                             offset(node.end_lineno, node.end_col_offset),
+                             pformat(values, sort_dicts=False)))
+    for start, end, value in sorted(replacements, reverse=True):
+        source = source[:start] + value + source[end:]
+    # Verify the generated configuration before replacing the original.
+    ast.literal_eval(_assignment(source, section))
     temporary = path.with_suffix(path.suffix + '.tmp')
     temporary.write_text(source, encoding='utf-8')
     temporary.replace(path)
@@ -156,32 +152,6 @@ def face_geometry(settings: MouthSettings):
                             (SEGMENTS+i, 3*SEGMENTS+i, 3*SEGMENTS+j, SEGMENTS+j)):
             faces.extend(((a, b, c), (a, c, d)))
     return vertices, np.asarray(faces, dtype=int)
-
-def _numbers(values):
-    return ' '.join(f'{x:.12g}' for x in np.asarray(values).ravel())
-
-def write_builtin_assets(directory: Path = ROOT / 'models') -> None:
-    """Generate the checked-in MJCF includes, also usable in a plain viewer."""
-    settings = MouthSettings()
-    vertices, faces = face_geometry(settings)
-    assets = ET.Element('mujocoinclude')
-    ET.SubElement(assets, 'mesh', name='mouth_face_mesh', vertex=_numbers(vertices),
-                  face=_numbers(faces), smoothnormal='false')
-    content = ET.Element('mujocoinclude')
-    body = ET.SubElement(content, 'body', name='mouth_opening',
-                         pos=_numbers(np.asarray(settings.center_mm)/1000.))
-    ET.SubElement(body, 'geom', name='mouth_face', type='mesh', mesh='mouth_face_mesh',
-                  rgba='0.94 0.95 0.96 1', contype='0', conaffinity='0', group='2')
-    points, normals = ellipse(settings)
-    centers = points + RIM_RADIUS*normals
-    for i in range(SEGMENTS):
-        ET.SubElement(body, 'geom', name=f'mouth_rim_{i:03d}', type='capsule',
-                      fromto=_numbers([centers[i], centers[(i+1) % SEGMENTS]]),
-                      size=str(RIM_RADIUS), rgba='0.99 0.99 0.99 1',
-                      contype='0', conaffinity='0', group='2')
-    for name, tree in (('mouth_opening_assets.xml', assets), ('mouth_opening_body.xml', content)):
-        ET.indent(tree, space='  ')
-        ET.ElementTree(tree).write(directory/name, encoding='utf-8', xml_declaration=False)
 
 class MouthOpening:
     """Update an existing mask without rebuilding the robot or its state.

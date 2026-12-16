@@ -92,8 +92,8 @@ class MotionModeTests(unittest.TestCase):
         world[:3, 3] = [.2, .3, .4]
         point = np.array([.01, .02, .03])
         n = np.array([0., 0., 1.])
-        contact = pose_at(point, [1., 0., .2], n, 30., world, Config(planning_mode='continuous', motion_mode='contact'))
-        lifted = pose_at(point, [1., 0., .2], n, 30., world, Config(planning_mode='continuous'))
+        contact = pose_at(point, n, 30., world, Config(planning_mode='continuous', motion_mode='contact'))
+        lifted = pose_at(point, n, 30., world, Config(planning_mode='continuous'))
         np.testing.assert_allclose(contact[:3, 3], world[:3, :3] @ point + world[:3, 3])
         np.testing.assert_allclose(lifted[:3, 3] - contact[:3, 3], world[:3, :3] @ n * .0015)
         np.testing.assert_array_equal(contact[:3, :3], lifted[:3, :3])
@@ -136,7 +136,7 @@ class MotionModeTests(unittest.TestCase):
             offset = 0.
             def fk(self, q, full=False):
                 pose = np.eye(4)
-                pose[:3, :3] = tool_rotation(path.evaluate(q[0], 1), path.normal(q[0]))
+                pose[:3, :3] = tool_rotation(path.normal(q[0]))
                 pose[:3, 3] = path.position(q[0], self.offset)
                 return pose
 

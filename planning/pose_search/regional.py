@@ -69,7 +69,7 @@ class BoundedOrientationPath(SweepPath):
 
     def rotation_for_offset(self, offset, s=0.):
         angle, azimuth, flip = (self.base_angles+np.asarray(offset)+180)%360-180
-        return tool_rotation(None, self.orientation_normal(s), angle, flip, azimuth, gravity=self.gravity_scan)
+        return tool_rotation(self.orientation_normal(s), angle, flip, azimuth, gravity=self.gravity_scan)
 
     def rotation(self, s):
         return self.rotation_for_offset(self.angle_offset(s), s)

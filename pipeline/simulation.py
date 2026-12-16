@@ -108,12 +108,3 @@ def add_trajectory_line(scene, start, end, color, width=2.0) -> None:
                         np.asarray(color, dtype=np.float32))
     mujoco.mjv_connector(geom, mujoco.mjtGeom.mjGEOM_LINE, width, start, end)
     scene.ngeom += 1
-
-
-def draw_tcp_axes(scene, data, site_id, length_m=0.012) -> None:
-    origin = data.site_xpos[site_id]
-    rotation = data.site_xmat[site_id].reshape(3, 3)
-    add_trajectory_line(scene, origin, origin + length_m * rotation[:, 0],
-                        (1., 0.08, 0.06, 1.), 5.)
-    add_trajectory_line(scene, origin, origin + length_m * rotation[:, 1],
-                        (1., 0.94, 0.04, 1.), 5.)

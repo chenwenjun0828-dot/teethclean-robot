@@ -26,6 +26,7 @@ optical 数据包，或通过 `perception/workflow.py` 运行仿真感知。独�
 | `control/force/` | 独立恒力和接触轨迹验证 |
 | `control/hardware/` | Mock、MuJoCo、预留逐点真机接口，以及 ROS 1 轨迹导出/核对/受保护位置回放 |
 | `pipeline/` | 完整 pipeline、感知结果到规划与执行的衔接、口腔设置和输出策略 |
+| [`pipeline/real_robot/`](../pipeline/real_robot/README.md) | 读取真实配准 session，独立规划 0、1、2、3 mm 四档并离线核对 MoveIt 文件，保留来源限制 |
 | `tests/` | 根目录回归测试，包含全部 Planning 测试与跨模块契约测试 |
 | `assets/simulation/` | MuJoCo 场景、机器人、牙颌、口腔和工具网格 |
 | `assets/source_cad/` | 英文命名的源 CAD 与扫描网格 |

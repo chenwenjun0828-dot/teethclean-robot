@@ -32,11 +32,11 @@ class ForceCLITests(unittest.TestCase):
         self.assertFalse(summary['scanned_surface_contact_passed'])
         self.assertFalse(summary['force_control_passed'])
 
-    def test_explicit_trajectory_keeps_segment_options_and_success_exit_code(self):
+    def test_segment_options_and_success_exit_code_are_preserved(self):
         with patch('control.force.force_trajectory.run', return_value=self.report(True)) as run:
             with contextlib.redirect_stdout(io.StringIO()):
                 result = main(['--source', 'current/tracking', '--out', 'new/force',
-                               '--mode', 'trajectory', '--contact-schedule', 'segments',
+                               '--contact-schedule', 'segments',
                                '--segment-speed-mm-s', '2:1.5', '--segment-roll-deg', '2:-10',
                                '--viewer'])
         self.assertEqual(result, 0)
@@ -49,7 +49,9 @@ class ForceCLITests(unittest.TestCase):
     def test_missing_source_and_retired_probe_options_fail_before_execution(self):
         for argv, message in [(['--out', 'new/force'], '--source'),
                               (['--source', 'current/tracking', '--out', 'new/force',
-                                '--mode', 'probe'], 'invalid choice'),
+                                '--mode', 'probe'], 'unrecognized arguments'),
+                              (['--source', 'current/tracking', '--out', 'new/force',
+                                '--mode', 'trajectory'], 'unrecognized arguments'),
                               (['--source', 'current/tracking', '--out', 'new/force',
                                 '--sweep-mm', '.1'], 'unrecognized arguments')]:
             with self.subTest(argv=argv):

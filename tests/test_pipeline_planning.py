@@ -23,6 +23,38 @@ from tests.test_sweep import straight_geometry, prepared_region
 
 
 class PipelinePlanningModeTests(unittest.TestCase):
+    def test_retired_keywords_are_rejected_before_loading_or_executing(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch('pipeline.run.load_config') as load, \
+                patch('pipeline.run.create_simulation') as scene, \
+                patch('pipeline.run.perceive_gingival_line') as perceive, \
+                patch('pipeline.tracking.plan') as planner, \
+                patch('pipeline.tracking.execute') as execute:
+            output = Path(directory)/'run'
+            retired = {'path_index': 0, 'collision_mode': 'mesh', 'record_gif': False}
+            for name, value in retired.items():
+                with self.subTest(entry='pipeline', name=name), self.assertRaises(TypeError):
+                    run_pipeline(output_dir=output, **{name: value})
+            for name, value in {**retired, 'prediction_dir': 'unused'}.items():
+                with self.subTest(entry='tracking', name=name), self.assertRaises(TypeError):
+                    run_tracking('unused', output_dir=output, **{name: value})
+            self.assertFalse(output.exists())
+            for stage in (load, scene, perceive, planner, execute):
+                stage.assert_not_called()
+
+    def test_old_positional_layout_cannot_be_reinterpreted_as_new_options(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch('pipeline.run.load_config') as load, \
+                patch('pipeline.tracking.plan') as planner:
+            output = Path(directory)/'run'
+            with self.assertRaises(TypeError):
+                run_pipeline('mandibular', None, None, output, 0)
+            with self.assertRaises(TypeError):
+                run_tracking('unused', 'mandibular', 0, output_dir=output)
+            self.assertFalse(output.exists())
+            load.assert_not_called()
+            planner.assert_not_called()
+
     def test_pipeline_preserves_fixed_angles_and_reports_with_and_without_output(self):
         continuity = {'continuous_trace_blocks': 1, 'transfers_inside_sweep': 0}
         path_kind = 'continuous_outer_front_sweep'
@@ -61,7 +93,7 @@ class PipelinePlanningModeTests(unittest.TestCase):
                 self.assertEqual(report['stages']['planning']['mode'], 'simple')
                 self.assertEqual(report['stages']['planning']['path_kind'], path_kind)
                 self.assertEqual(report['stages']['planning']['continuity'], continuity)
-                actual_output = tracking.call_args.args[7].parent
+                actual_output = tracking.call_args.kwargs['output_dir'].parent
                 if no_output:
                     self.assertFalse(actual_output.exists())
                 else:
@@ -73,7 +105,7 @@ class PipelinePlanningModeTests(unittest.TestCase):
                 patch('pipeline.run.run_pipeline', return_value={'status': 'completed'}) as run:
             self.assertEqual(main(['--no-output']), 0)
             self.assertEqual(run.call_args.kwargs['planning_mode'], 'simple')
-            self.assertEqual(run.call_args.args[5], 1.5)
+            self.assertEqual(run.call_args.kwargs['offset_mm'], 1.5)
             self.assertTrue(run.call_args.kwargs['no_output'])
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stopped:
             main(['--planning-mode', 'unknown'])

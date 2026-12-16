@@ -183,7 +183,7 @@ def load_scene(directory, *, jaw_opening_deg=None):
     return model, data, robot, geometry, planes, world, trajectory, report
 
 
-def draw(scene, data, robot, geometry, planes, world, report, selected):
+def draw(scene, data, robot, geometry):
     for points, color in geometry['preview_curves']:
         for a, b in zip(points[:-1], points[1:]):
             if scene.ngeom >= scene.maxgeom-1:
@@ -235,7 +235,7 @@ def export(scene, camera, options, args, start_time):
             data.qpos[robot.qadr] = trajectory.sample(time_s)['q']
         mujoco.mj_forward(model, data)
         renderer.update_scene(data, camera=camera, scene_option=options)
-        draw(renderer.scene, data, robot, geometry, planes, world, report, 0)
+        draw(renderer.scene, data, robot, geometry)
         return Image.fromarray(renderer.render())
 
     with mujoco.Renderer(model, height=720, width=960) as renderer:
@@ -293,7 +293,7 @@ def show(scene, camera, options, args, start_time):
                     keys.clear()
                 mujoco.mj_forward(model, data)
                 active.user_scn.ngeom = 0
-                draw(active.user_scn, data, robot, geometry, planes, world, report, 0)
+                draw(active.user_scn, data, robot, geometry)
             if playback is not None and hasattr(active, 'set_texts'):
                 status = 'PAUSED' if playback.paused else 'PLAYING'
                 active.set_texts([(mujoco.mjtFontScale.mjFONTSCALE_100, mujoco.mjtGridPos.mjGRID_TOPLEFT,

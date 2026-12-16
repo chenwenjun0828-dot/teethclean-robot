@@ -20,22 +20,21 @@ from control.position import GingivalTCPController, step_checked
 
 
 class GeometryTests(unittest.TestCase):
-    def test_fixed_tilt_holds_for_oblique_tangent(self):
-        tangent = np.array([1., .2, .3]); tangent /= np.linalg.norm(tangent)
+    def test_fixed_tilt_holds_for_all_rolls(self):
         for roll in (-170., 0., 37., 90.):
-            r = tool_rotation(tangent, [0, 1, 0], 35., roll)
+            r = tool_rotation([0, 1, 0], 35., roll)
             np.testing.assert_allclose(r.T@r, np.eye(3), atol=1e-12)
             self.assertAlmostEqual(np.linalg.det(r), 1.)
             self.assertAlmostEqual(normal_angle(r, [0, 1, 0]), 35.)
 
-    def test_incompatible_tangent_is_rejected_not_projected(self):
+    def test_normal_parallel_to_gravity_is_rejected(self):
         with self.assertRaises(ValueError):
-            tool_rotation([0, 0, 1], [0, 0, 1])
+            tool_rotation([0, 0, 1])
 
     def test_pose_is_rigid_rotation_equivariant(self):
         rotation = Rotation.from_euler('xyz', [20, -40, 12], degrees=True).as_matrix()
-        original = tool_rotation([1, 0, 0], [0, 1, 0], 35., -141., -20.)
-        transformed = tool_rotation(rotation[:, 0], rotation[:, 1], 35., -141., -20., gravity=rotation@[0, 0, -1])
+        original = tool_rotation([0, 1, 0], 35., -141., -20.)
+        transformed = tool_rotation(rotation[:, 1], 35., -141., -20., gravity=rotation@[0, 0, -1])
         np.testing.assert_allclose(transformed, rotation@original, atol=1e-12)
 
     def test_cubic_endpoints_corridor_and_arc_sampling(self):
@@ -58,8 +57,7 @@ class GeometryTests(unittest.TestCase):
         with self.assertRaises(ValueError): Config(tilt_deg=181)
 
     def test_roll_cannot_change_the_x_axis_or_its_plane_angle(self):
-        tangent = np.array([np.cos(.2), 0, np.sin(.2)])
-        angles = [normal_angle(tool_rotation(tangent, [0, 1, 0], 35., roll), [0, 1, 0])
+        angles = [normal_angle(tool_rotation([0, 1, 0], 35., roll), [0, 1, 0])
                   for roll in (-170., 0., 37., 90.)]
         np.testing.assert_allclose(angles, 35., atol=1e-12)
 
@@ -69,15 +67,14 @@ class GeometryTests(unittest.TestCase):
         world[:3, 3] = [.2, -.4, .8]
         tangent = np.array([1., .1, .2]); tangent /= np.linalg.norm(tangent)
         normal = np.array([0., 0., 1.])
-        first = pose_at(np.zeros(3), tangent, normal, 0, world, Config())
-        second = pose_at(.001*tangent, tangent, normal, 0, world, Config())
+        first = pose_at(np.zeros(3), normal, 0, world, Config())
+        second = pose_at(.001*tangent, normal, 0, world, Config())
         direction = second[:3, 3]-first[:3, 3]; direction /= np.linalg.norm(direction)
         np.testing.assert_allclose(direction, world[:3, :3]@tangent, atol=1e-12)
         self.assertAlmostEqual(normal_angle(first[:3, :3], world[:3, :3]@normal), 15.)
 
-    def test_oblique_tangent_keeps_prescribed_normal_angle(self):
-        tangent = [np.cos(np.deg2rad(60)), 0, np.sin(np.deg2rad(60))]
-        pose = pose_at([0, 0, 0], tangent, [0, 1, 0], 0, np.eye(4), Config())
+    def test_pose_keeps_prescribed_normal_angle(self):
+        pose = pose_at([0, 0, 0], [0, 1, 0], 0, np.eye(4), Config())
         self.assertAlmostEqual(normal_angle(pose[:3, :3], [0, 1, 0]), 15.)
         with self.assertRaises(ValueError): validate_transform(np.diag([1000, 1000, 1000, 1]))
 

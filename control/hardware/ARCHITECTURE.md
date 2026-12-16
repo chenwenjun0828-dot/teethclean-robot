@@ -93,3 +93,17 @@ Full-policy sources require a new audit/export. The direct JSON visualization
 entry `planning.visualization.json_replay` calls the same sampler and compares
 the reconstructed sent path with the original using existing FK and playback
 helpers. It reads no planning output and shows no unregistered default jaw.
+
+The ROS-free `ur_rtde` standalone backend (`ur_rtde_runtime.py`, built with
+`standalone_pack --backend ur_rtde --format plain`) shares `PlainPoints` with
+`moveit_runtime.py` and mirrors the same `inspect`/`check`/`execute`,
+`--auto-start`/`--no-auto-start`, `--keyboard` (Linux TTY and Windows console
+via `msvcrt`) and stop-confirmation lifecycle. `check` connects only to
+`RTDEReceiveInterface` and never instantiates `RTDEControlInterface`. `execute`
+reorders joints explicitly to `UR_JOINTS`, evaluates the saved quintic spline at
+fixed `control_dt_s` (default 0.002 s) via `servoJ`, monitors RTDE connectivity,
+robot/safety modes and joint tracking error, and confirms stop via `servoStop`
+and `stopScript`. Optional `--auto-start` uses a rest-to-rest joint-space
+quintic spline without environment collision checking and records that fact in
+the run report. The generated `ur7e_ur_rtde_trajectory_executor.py` is AST-verified
+to contain zero ROS or repository imports.

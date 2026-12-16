@@ -8,6 +8,7 @@ import mujoco
 import numpy as np
 
 from pipeline.oral import (MouthOpening, MouthSettings, ROOT,
+                           CONFIG_PATH,
                            load_mouth_settings as load_settings,
                            save_mouth_settings as save_settings, face_geometry,
                            mouth_overrides as with_overrides)
@@ -18,7 +19,8 @@ class MouthOpeningTests(unittest.TestCase):
     def test_settings_roundtrip_and_invalid_sizes(self):
         settings = MouthSettings(width_mm=60., height_mm=50., center_mm=[2., 12., 50.], distance_mm=20.)
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)/'mouth.json'
+            path = Path(directory)/'oral_settings.py'
+            path.write_bytes(CONFIG_PATH.read_bytes())
             save_settings(settings, path)
             self.assertEqual(load_settings(path), settings)
         for field, value in (('width_mm', 0.), ('height_mm', float('nan')),
@@ -66,8 +68,8 @@ class MouthOpeningTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             with_overrides(settings, distance_mm=20., forward_mm=50.)
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)/'old.json'
-            path.write_text('{"width_mm": 70, "height_mm": 45, "center_mm": [0, 10, 45]}',
+            path = Path(directory)/'oral_settings.py'
+            path.write_text("MOUTH = {'width_mm': 70, 'height_mm': 45, 'center_mm': [0, 10, 45]}\nJAW = {}\n",
                             encoding='utf-8')
             self.assertIsNone(load_settings(path).distance_mm)
 

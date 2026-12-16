@@ -69,10 +69,10 @@ class SurfacePlaneTests(unittest.TestCase):
 
 
 class PoseTests(unittest.TestCase):
-    def test_normal_tilt_stays_exact_for_all_rolls_and_oblique_tangents(self):
-        n = np.array([0.,1.,0.]); tangent = [1,.4,.8]
+    def test_normal_tilt_stays_exact_for_all_rolls(self):
+        n = np.array([0.,1.,0.])
         for roll in np.arange(-180,180,15):
-            R = tool_rotation(tangent,n,15,roll)
+            R = tool_rotation(n,15,roll)
             self.assertAlmostEqual(normal_angle(R,n),15,places=10)
             self.assertLess(R[1,0],0)
             np.testing.assert_allclose(R.T@R,np.eye(3),atol=1e-12)
@@ -80,19 +80,19 @@ class PoseTests(unittest.TestCase):
 
     def test_frame_and_pose_transform_equivariance(self):
         R = Rotation.from_euler('xyz',[.4,-.7,.9]).as_matrix()
-        base = tool_rotation([1,0,.2],[0,1,0],15,37)
-        np.testing.assert_allclose(tool_rotation(R@[1,0,.2],R[:,1],15,37,gravity=R@[0,0,-1]),R@base,atol=1e-12)
+        base = tool_rotation([0,1,0],15,37)
+        np.testing.assert_allclose(tool_rotation(R[:,1],15,37,gravity=R@[0,0,-1]),R@base,atol=1e-12)
         world = np.eye(4); world[:3,:3]=R; world[:3,3]=[.3,.2,.5]
-        pose = pose_at([.01,.02,.03],[1,0,.2],[0,0,1],37,world,Config(planning_mode='continuous'))
+        pose = pose_at([.01,.02,.03],[0,0,1],37,world,Config(planning_mode='continuous'))
         np.testing.assert_allclose(pose[:3,3],R@[.01,.02,.0315]+world[:3,3],atol=1e-12)
 
     def test_degenerate_frame_rejected(self):
         with self.assertRaises(ValueError): surface_frame([0,0,1],[0,0,1])
 
     def test_angle_is_from_normal_not_surface(self):
-        R=tool_rotation([1,0,0],[0,1,0])
+        R=tool_rotation([0,1,0])
         self.assertAlmostEqual(np.degrees(np.arcsin(abs(R[1,0]))),75.)
-        changed=tool_rotation([1,0,0],[0,1,0],25.)
+        changed=tool_rotation([0,1,0],25.)
         self.assertAlmostEqual(normal_angle(changed,[0,1,0]),25.)
 
     def test_configuration_rejects_invalid_geometry_and_speed(self):
@@ -116,7 +116,7 @@ class AuditTests(unittest.TestCase):
             azimuth=-60.
             def fk(self,q,full=False):
                 pose=np.eye(4)
-                pose[:3,:3]=tool_rotation(path.evaluate(q[0],1),path.normal(q[0]),self.tilt,
+                pose[:3,:3]=tool_rotation(path.normal(q[0]),self.tilt,
                                          tilt_azimuth_deg=self.azimuth)
                 pose[:3,3]=path.position(q[0],.0015)
                 return pose

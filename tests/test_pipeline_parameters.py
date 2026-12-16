@@ -32,8 +32,8 @@ class PipelineParameterTests(unittest.TestCase):
         args, options = run.call_args
         self.assertEqual(args[:4], ('mandibular', None,
             PROJECT_ROOT/'config/global_camera_registration.json', None))
-        self.assertEqual(args[5:7], (1.8, 1.))
-        self.assertTrue(args[8])
+        self.assertEqual((options['offset_mm'], options['speed_mm_s']), (1.8, 1.))
+        self.assertTrue(options['headless'])
         expected = dict(region='outer_front', pose_angles_deg=[6.37, 13.26, -.4], jaw_opening_deg=20.,
                         planning_mode='simple',
                         joint_step_rad=1., max_orientation_step_deg=30.,

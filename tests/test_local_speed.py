@@ -253,7 +253,7 @@ class LocalSpeedTests(unittest.TestCase):
                 offset = 0.
                 def fk(self, q, full=False):
                     pose = np.eye(4)
-                    pose[:3, :3] = tool_rotation(path.evaluate(q[0], 1), path.normal(q[0]), 25.)
+                    pose[:3, :3] = tool_rotation(path.normal(q[0]), 25.)
                     pose[:3, 3] = path.position(q[0], .0015)+[0, 0, self.offset]
                     return pose
             robot = Robot()

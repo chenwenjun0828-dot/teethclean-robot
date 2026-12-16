@@ -12,6 +12,7 @@ from scipy.spatial.transform import Rotation
 
 from perception.infrastructure.camera_geometry import scan_to_camera_true_mm, camera_points_to_world_m
 from pipeline.oral import (JawOpening, JawSettings, MouthOpening, MouthSettings,
+                           CONFIG_PATH,
                            load_jaw_settings as load_settings,
                            save_jaw_settings as save_settings, jaw_overrides as with_overrides)
 from pipeline.simulation import create_simulation
@@ -21,7 +22,8 @@ class JawOpeningTests(unittest.TestCase):
     def test_settings_roundtrip_overrides_and_invalid_input(self):
         settings = JawSettings(opening_deg=15., hinge_center_mm=[1., 10., -40.])
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)/'jaw.json'
+            path = Path(directory)/'oral_settings.py'
+            path.write_bytes(CONFIG_PATH.read_bytes())
             save_settings(settings, path)
             self.assertEqual(load_settings(path), settings)
             self.assertEqual(with_overrides(load_settings(path), 0.).opening_deg, 0.)

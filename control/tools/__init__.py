@@ -1,1 +1,0 @@
-"""Standalone control diagnostics."""

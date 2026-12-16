@@ -19,8 +19,8 @@ and collision guards:
   --target-force-n 1 --out outputs/contact_1111/my_force_run
 ```
 
-`--source` is required and must name a verified planning output. Explicit `--mode trajectory` remains
-supported. The retired segmented-plan probe CLI (`--mode probe`, `--sweep-mm`) has been removed.
+`--source` is required and must name a verified planning output. The CLI always runs trajectory
+execution; `--mode` and the retired probe option `--sweep-mm` are not accepted.
 
 Force tracking success and true scanned-surface contact are reported separately. The current MuJoCo dental
 model uses convex collision geometry, so a force signal can appear before the tool reaches the original scan

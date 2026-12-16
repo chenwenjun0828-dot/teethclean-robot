@@ -17,14 +17,13 @@ from pipeline.tracking import DEFAULT_JOINT_STEP_RAD, run_tracking, GEOMETRY_ONL
 from pipeline.simulation import PROJECT_ROOT, create_simulation
 from pipeline.oral import (MouthOpening, load_mouth_settings, mouth_overrides,
                             load_jaw_settings, jaw_overrides)
-from pipeline.contracts import OutputPolicy
+from pipeline.parameters import OutputPolicy, add_parameter_file
 from planning.config import (Config, SweepOptions, REGIONS, PLANNING_MODES, CHECK_MODES,
                              GEOMETRY_ONLY, resolve_pose_angles)
 
 
 def run_pipeline(jaw='mandibular', scan=None, config_path=None, output_dir=None,
-                 path_index=0, offset_mm=1.5, speed_mm_s=15.,
-                 collision_mode='mesh', headless=False, record_gif=False,
+                 *, offset_mm=1.5, speed_mm_s=15., headless=False,
                  landmark_provider=None, registration_method=None, max_orientation_step_deg=None,
                  mouth_width_mm=None, mouth_height_mm=None, mouth_forward_mm=None,
                  no_mouth=False, mouth_distance_mm=None, jaw_opening_deg=None,
@@ -88,13 +87,11 @@ def run_pipeline(jaw='mandibular', scan=None, config_path=None, output_dir=None,
         region_inputs.prediction = Path(prediction_dir).resolve()
     dataset = validate_region_inputs(region_inputs, regional_dataset)
     regional_dataset = Path(dataset.metadata['dataset_dir'])
-    if dry_run:
-        return {'status': 'dry_run', 'jaw': jaw, 'region': region, 'scan': str(scan),
+    metadata = {'jaw': jaw, 'region': region, 'scan': str(scan),
                 'path_source': 'regional', 'geometry_owner': 'perception',
-                'model': str(model_path), 'registration_method': method,
+                'registration_method': method,
                 'planning_mode': planning_mode, 'fixed_roll_deg': fixed_roll_deg,
                 'local_angle_search': local_angle_search,
-                'check_mode': check_mode, 'collision_checking_enabled': check_mode != GEOMETRY_ONLY,
                 'pose_angles_deg': [tilt_deg, tilt_azimuth_deg, fixed_roll_deg],
                 'joint_step_rad': joint_step_rad,
                 'pose_spacing_mm': pose_spacing_mm,
@@ -108,12 +105,14 @@ def run_pipeline(jaw='mandibular', scan=None, config_path=None, output_dir=None,
                 'nonworking_clearance_mm': nonworking_clearance_mm,
                 'target_duration_s': duration_s,
                 'tilt_deg': tilt_deg, 'tilt_azimuth_deg': tilt_azimuth_deg}
+    if dry_run:
+        return {**metadata, 'status': 'dry_run', 'model': str(model_path),
+                'check_mode': check_mode, 'collision_checking_enabled': check_mode != GEOMETRY_ONLY}
     if no_output:
         with tempfile.TemporaryDirectory(prefix='teethclean_pipeline_') as temp_dir:
             return run_pipeline(
                 jaw=jaw, scan=scan, config_path=config_path, output_dir=Path(temp_dir),
-                path_index=path_index, offset_mm=offset_mm, speed_mm_s=speed_mm_s,
-                collision_mode=collision_mode, headless=headless, record_gif=record_gif,
+                offset_mm=offset_mm, speed_mm_s=speed_mm_s, headless=headless,
                 landmark_provider=landmark_provider, registration_method=registration_method,
                 max_orientation_step_deg=max_orientation_step_deg,
                 mouth_width_mm=mouth_width_mm, mouth_height_mm=mouth_height_mm,
@@ -140,27 +139,8 @@ def run_pipeline(jaw='mandibular', scan=None, config_path=None, output_dir=None,
     report_path = output_dir / 'pipeline_report.json'
     run_started = perf_counter()
     stage_started = {}
-    report = {'status': 'running', 'stage': 'extraction', 'jaw': jaw, 'region': region,
-              'path_source': 'regional', 'geometry_owner': 'perception',
-              'registration_method': method,
-              'planning_mode': planning_mode,
-              'local_angle_search': local_angle_search,
-              'pose_angles_deg': [tilt_deg, tilt_azimuth_deg, fixed_roll_deg],
-              'fixed_roll_deg': fixed_roll_deg,
-              'joint_step_rad': joint_step_rad,
-              'pose_spacing_mm': pose_spacing_mm,
-              'speed_profile': speed_profile, 'orientation_audit': orientation_audit,
-              'transfer_speed_mm_s': transfer_speed_mm_s,
-              'max_orientation_step_deg': orientation_step,
-              'sweep_trim_mm': sweep_trim_mm,
-              'standoff_mm': offset_mm,
-              'working_segment_radius_mm': working_segment_radius_mm,
-              'contact_tolerance_mm': contact_tolerance_mm,
-              'nonworking_clearance_mm': nonworking_clearance_mm,
-              'target_duration_s': duration_s,
-              'tilt_deg': tilt_deg, 'tilt_azimuth_deg': tilt_azimuth_deg,
-              'scan': str(scan), 'collision_mode': collision_mode,
-              'dental_collision_enabled': collision_mode == 'mesh',
+    report = {**metadata, 'status': 'running', 'stage': 'extraction', 'collision_mode': 'mesh',
+              'dental_collision_enabled': True,
               'dental_collision_validated': False,
               'jaw_opening': {'opening_deg': jaw_settings.opening_deg,
                               'hinge_center_mm': jaw_settings.hinge_center_mm,
@@ -208,10 +188,10 @@ def run_pipeline(jaw='mandibular', scan=None, config_path=None, output_dir=None,
             'wall_time_s': perf_counter() - perception_started}
         report['stage'] = 'planning_and_execution'
         save_report()
-        tracking = run_tracking(perception.registration_dir, jaw, path_index, offset_mm,
-                                speed_mm_s, collision_mode, headless,
-                                output_dir / 'tracking', perception.topology_path,
-                                record_gif, model_data=(model, data),
+        tracking = run_tracking(perception.registration_dir, jaw,
+                                offset_mm=offset_mm, speed_mm_s=speed_mm_s, headless=headless,
+                                output_dir=output_dir / 'tracking', topology_path=perception.topology_path,
+                                model_data=(model, data),
                                 max_orientation_step_deg=max_orientation_step_deg,
                                 fixed_roll_deg=fixed_roll_deg,
                                 joint_step_rad=joint_step_rad,
@@ -260,8 +240,7 @@ def run_pipeline(jaw='mandibular', scan=None, config_path=None, output_dir=None,
         report['check_mode'] = check_mode
         report['collision_checking_enabled'] = check_mode != GEOMETRY_ONLY
         report['dental_collision_validated'] = (
-            collision_mode == 'mesh' and check_mode != GEOMETRY_ONLY
-            and tracking['status'] == 'completed'
+            check_mode != GEOMETRY_ONLY and tracking['status'] == 'completed'
         )
         report['stage'] = 'done'
         return report
@@ -307,8 +286,7 @@ def _print_timing_summary(report):
 
 def build_argparser():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--params', type=Path,
-                        help='Pipeline run parameters JSON; explicit CLI options override its values')
+    add_parameter_file(parser)
     parser.add_argument('--jaw', choices=('mandibular', 'maxillary'), default='mandibular')
     parser.add_argument('--region', choices=REGIONS, default='outer_front')
     parser.add_argument('--planning-mode', choices=PLANNING_MODES, default='simple',
@@ -389,8 +367,8 @@ def main(argv=None):
     args = parse_parameters(build_argparser(), argv)
     try:
         report = run_pipeline(args.jaw, args.scan, args.config, args.output,
-                              0, args.offset_mm, args.speed_mm_s,
-                              'mesh', args.headless, False,
+                              offset_mm=args.offset_mm, speed_mm_s=args.speed_mm_s,
+                              headless=args.headless,
                               registration_method=args.registration_method,
                               mouth_width_mm=args.mouth_width_mm,
                               mouth_height_mm=args.mouth_height_mm,

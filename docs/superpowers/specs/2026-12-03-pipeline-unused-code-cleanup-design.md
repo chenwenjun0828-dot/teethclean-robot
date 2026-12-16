@@ -1,6 +1,6 @@
 # Pipeline 未使用代码与旧参数清理
 
-- 状态：待审核
+- 状态：已实施，验证记录见末尾
 - 日期：2026-12-03
 - 问题与目标：移除未接入生产调用链的实现及只能取固定值的旧参数，保持当前有效 Pipeline 输入的阶段顺序、感知/规划/控制结果、报告和执行门禁等价。
 
@@ -87,5 +87,18 @@ CLI、参数文件格式、Pipeline 主命令与交互查看器启动方式不�
 
 ## 审核记录
 
-- 开发者已要求清除未使用程序与参数，并强调 Pipeline 不受影响。本文首次具体化参数位置安全迁移、报告保留和验收范围，状态仍为待审核。
-- 当前仅完成检查和方案；未修改核心实现或正式配置。
+- 2026-12-03，本会话负责开发者在收到本方案路径和接口迁移说明后明确回复“实施”。按本文删除清单、参数位置安全迁移和验收范围实施，不扩大至 no-output 或报告格式重构。
+
+## 实施与验证记录
+
+- 已删除 PipelineReport、其专属导入与常量、两个未使用的 OutputPolicy 属性、旧资产生成函数及辅助函数、未使用的 TCP 轴绘制函数；保留输出互斥校验、运行时口腔/张口更新与共享画线能力。
+- 已删除两层入口的 path_index/collision_mode/record_gif，以及 tracking 无效的 prediction_dir。稳定位置前缀后的选项改为仅关键字；两处生产长位置调用、临时分支透传和相关测试同步迁移。报告保留 collision_mode=mesh 等既有字段，未新增兼容包装。
+- 已删除空 tools 包。对 stages/tools 的绝对路径、父目录和内容逐项核实后，仅清理确认的 .pyc 缓存及空目录；两目录实际已不存在。未清理其他缓存或本地 .codex-ppt 工作区。
+- 更新 Pipeline README/ARCHITECTURE 的接口迁移说明；新增两项行为回归，覆盖旧关键字和旧位置布局在创建输出、加载配置、规划/执行之前被拒绝。仅移除独立 PipelineReport 序列化用例；保留输出模式互斥和其他安全检查。
+- 首轮 72 项中，发现一个仍依赖旧参数位置索引的测试失败；迁移到对应具名值断言后，47 项聚焦回归通过。之后运行全量发现入口，共 709 项，无 error，1 项外部 legacy reader 验证跳过，保留 7 处 working_contact 失败；本次涉及的 Pipeline、口腔、Planning 与交接回归未出现新增失败，自动配准测试本轮通过。
+- 7 处失败均位于原有 LoadedContactSupportRegressionTests 的两个方法，层号为 115、463、810、1389、1736、1852，以及 excess working penetration 的 contact_verified。使用基线 1b10702 的原始场景创建实现，在内存隔离替换后复跑同两方法，7 处失败全部复现，无 error。未修改接触实现、保护阈值或测试预期，不能声称全量测试全部通过。
+- 基于已有 TrackingPlanningTests 隔离夹具，对比基线和当前实现：三种姿态模式 × full/geometry_only × 默认/90 秒时长 × tracking直调/Pipeline持久输出/Pipeline临时输出，共 36 组。报告、绑定后的有效 tracking 参数、实际传给规划器的配置/变换/时长及控制调用次数一致，仅归一化临时路径和墙钟耗时。夹具模拟感知、规划与执行，不能替代实际动力学验收。
+- oral.py 和 simulation.py 删除指定死函数及专属导入后，剩余 AST 与基线一致；perception/planning/control 的 129 个 Python 文件与基线逐字节一致。
+- AST 调用扫描确认只有两条有意测试旧位置参数拒绝的调用仍超过新稳定前缀；没有剩余生产旧参数透传或已删除实现的导入。差异仅涉及方案内 14 个文件，生产 Python 净减少约 90 行，没有新增依赖或仓库内临时代码。
+- 当前 pipeline_outer_front.json、planning_session_optical_preview.json 的 dry-run 通过，python -m pipeline 与 python -m pipeline.run 的 --help 均正常，git diff --check 通过。
+- 未运行新的全区域真实动力学规划、Playwright 或真机验收。实现留在工作区，本次未自动提交或推送；.codex-ppt 保持不动。与批准方案无范围差异。

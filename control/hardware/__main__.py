@@ -21,8 +21,8 @@ def main(argv=None):
     standalone.add_argument('--out', required=True)
     standalone.add_argument('--format', choices=('portable', 'plain'), default='portable',
                             help='plain: readable joint points with configuration/reference in the paired script')
-    standalone.add_argument('--backend', choices=('protected', 'moveit'), default='protected',
-                            help='moveit: plain JSON + small MoveIt script without embedded reference data')
+    standalone.add_argument('--backend', choices=('protected', 'moveit', 'ur_rtde'), default='protected',
+                            help='moveit/ur_rtde: plain JSON + small executor script without embedded reference data')
     standalone.add_argument('--allow-geometry-only', action='store_true',
                             help='Explicitly allow unverified motion in the standalone hardware policy only')
     inspect_parser = commands.add_parser('inspect', help='Check bundle and list blockers without ROS')

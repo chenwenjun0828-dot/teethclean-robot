@@ -6,6 +6,11 @@ It does not fit, split, trim or connect gingival curves.
 `regional.py` owns the shared regional-fixed/local-surface orientation policies;
 `constraints.py` owns pose construction and `continuous.py` owns connected IK search.
 
+Pose construction uses the outward normal and gravity: `tool_rotation(normal, tilt_deg=15.,
+roll_deg=0., tilt_azimuth_deg=0., *, gravity=...)` and
+`pose_at(point, normal, roll, world, cfg)`. Remove the old tangent argument from Python
+calls; the rotation and standoff conventions are unchanged.
+
 The supported pose tuple is:
 
 ```text

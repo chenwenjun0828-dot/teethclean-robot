@@ -92,7 +92,7 @@ def main(argv=None):
         mujoco.mj_forward(model, data)
         with mujoco.Renderer(model, height=720, width=1280) as renderer:
             renderer.update_scene(data, camera=camera, scene_option=options)
-            draw(renderer.scene, data, robot, geometry, {}, np.eye(4), report, 0)
+            draw(renderer.scene, data, robot, geometry)
             args.snapshot.parent.mkdir(parents=True, exist_ok=True)
             Image.fromarray(renderer.render()).save(args.snapshot)
     else:

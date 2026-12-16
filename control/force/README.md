@@ -12,7 +12,7 @@ implementations live together in this subpackage; `runner.py` is the stable
 command-line boundary.
 
 Run `python -m control.force --source <verified-tracking-directory> --out <empty-directory>`.
-Trajectory execution is the default; explicit `--mode trajectory` is also accepted.
+The CLI runs trajectory execution directly; remove `--mode trajectory` from older commands.
 `--source` is required, so no historical output is selected implicitly. The old
 segmented-plan probe CLI and `--sweep-mm` option have been removed. Shared collision
 checks, signal logging, and the isolated stop-behavior test probe remain in

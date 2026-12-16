@@ -124,7 +124,7 @@ class RegionConfigurationTests(unittest.TestCase):
                 self.assertEqual(track.call_args.kwargs['region'], region)
                 self.assertEqual(track.call_args.kwargs['fixed_roll_deg'], -141.)
                 self.assertEqual(track.call_args.kwargs['tilt_deg'], 55.)
-                self.assertFalse(track.call_args.args[7].exists())
+                self.assertFalse(track.call_args.kwargs['output_dir'].exists())
         with patch('pipeline.run.create_simulation') as scene:
             for kwargs in ({'region': 'invalid'}, {'pose_angles_deg': [55, 0, 181]}):
                 with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):

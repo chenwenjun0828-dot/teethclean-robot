@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 from scipy.optimize import minimize_scalar
 from planning.infrastructure.io import dump
-from planning.infrastructure.poses import unit, TCP_FRAME_ID
+from planning.infrastructure.poses import TCP_FRAME_ID
 from planning.infrastructure.robot import rotation_error
 from ..pose_search.constraints import normal_angle, tool_rotation, axis_convention, gravity_frame
 from ..config import Config, CONTINUOUS_PATH_KINDS, BOUNDED_PLANNING_MODES
@@ -31,7 +31,6 @@ def audit_trace(directory, trajectory, robot, raise_on_failure=True):
         if segment['status'] != 'planned': continue
         u = np.asarray(segment['parameters'])
         position = lambda s: sweep.position(s, offset)
-        tangent_at = lambda s: unit(sweep.evaluate(s, 1))
         normal_at = sweep.normal
         start, end = segment['trace_start_waypoint'], segment['trace_end_waypoint']
         if end-start+1 != len(u):
@@ -48,7 +47,6 @@ def audit_trace(directory, trajectory, robot, raise_on_failure=True):
                 fraction = min([0., float(fit.x), 1.], key=objective)
                 parameter = u[j]+fraction*(u[j+1]-u[j])
                 desired_p = world[:3, :3] @ position(parameter)+world[:3, 3]
-                local_tangent = tangent_at(parameter)
                 normal = normal_at(parameter)
                 measured_angle = normal_angle(actual[:3, :3], world[:3, :3]@normal)
                 roll0, roll1 = segment['rolls_deg'][j:j+2]
@@ -66,7 +64,7 @@ def audit_trace(directory, trajectory, robot, raise_on_failure=True):
                     expected_x = world[:3, :3]@frame@np.array([
                         np.cos(beta)*np.cos(alpha), np.sin(beta)*np.cos(alpha), -np.sin(alpha)])
                     target_r = world[:3, :3]@tool_rotation(
-                        local_tangent, normal, config.tilt_deg, roll, config.tilt_azimuth_deg, gravity=gravity_scan)
+                        normal, config.tilt_deg, roll, config.tilt_azimuth_deg, gravity=gravity_scan)
                     t_error = abs(measured_angle-normal_angle(target_r, world[:3, :3]@normal))
                 angle_error = float(np.degrees(np.arccos(np.clip(expected_x@actual[:3, 0], -1., 1.))))
                 rotation_deg = float(np.degrees(np.linalg.norm(rotation_error(target_r, actual[:3, :3]))))

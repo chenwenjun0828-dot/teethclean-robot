@@ -82,7 +82,7 @@ class PoseAnglePreviewTests(unittest.TestCase):
         p = self.preview
         picked = [1., 2., 3., 0., 1., 0.]
         result = p.pose(region='outer_front', angles=(20., -30., 40.), standoff_mm=2., picked=picked)
-        np.testing.assert_allclose(result['rotation_world'], tool_rotation(None, [0., 1., 0.], 20., 40., -30.))
+        np.testing.assert_allclose(result['rotation_world'], tool_rotation([0., 1., 0.], 20., 40., -30.))
         np.testing.assert_allclose(result['position_display_mm'], [1., 4., 3.], atol=1e-10)
         self.assertEqual(result['reference'], 'picked_surface')
 

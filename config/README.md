@@ -1,5 +1,7 @@
 # Configuration
 
+已发布配准结果的四档入口读取 [real_robot.json](real_robot.json)。区域、姿态和四档离面值在此集中设置，配准目录由命令行传入。详见 [真机工作站文件生成](../pipeline/real_robot/README.md)。
+
 当前六区域主流程参数示例是 `pipeline_outer_front.json`：
 
 ```powershell
@@ -12,6 +14,9 @@
 - `global_camera_registration.json`：仿真相机、配准和扫描路径。
 - `pipeline_outer_front.example.md`：六区域参数含义与运行边界。
 - `oral_settings.py`：口腔开口和下颌张口角。
+
+口腔配置仅支持 `.py` 中的 `MOUTH`、`JAW` 字面量字典，旧 JSON 配置已停止读写。
+自定义文件可从 `oral_settings.py` 复制并修改，配置内容不会作为 Python 程序执行。
 
 独立真实 D405 采集及固定外置相机标定配置已退役。当前真实感知结果通过
 `perception_session` 选择已发布 optical 数据包，配套标定资产仍保留在 `assets/calibration/`。

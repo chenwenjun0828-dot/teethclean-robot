@@ -33,11 +33,8 @@ def gravity_frame(inward_normal, gravity=WORLD_GRAVITY):
     return np.column_stack((n, z, np.cross(n, z)))
 
 
-def tool_rotation(tangent, normal, tilt_deg=15., roll_deg=0., tilt_azimuth_deg=0., *, gravity=WORLD_GRAVITY):
-    """Argument names retain compatibility: fixed-Z angle, fixed-Y azimuth, X flip.
-
-    `normal` remains outward for geometry/offset compatibility; tangent is unused.
-    """
+def tool_rotation(normal, tilt_deg=15., roll_deg=0., tilt_azimuth_deg=0., *, gravity=WORLD_GRAVITY):
+    """Construct fixed-Z/Y and local-X rotations from the outward normal and gravity."""
     values = (tilt_deg, tilt_azimuth_deg, roll_deg)
     if any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, float, np.integer, np.floating))
            or not np.isfinite(v) or abs(v) > 180 for v in values):
@@ -70,12 +67,12 @@ def normal_angle(rotation, normal):
     return float(np.degrees(np.arccos(np.clip(-rotation[:, 0]@unit(normal), -1., 1.))))
 
 
-def pose_at(point, tangent, normal, roll, world, cfg):
+def pose_at(point, normal, roll, world, cfg):
     world = validate_transform(world)
     pose = np.eye(4)
     gravity_scan = world[:3, :3].T@np.asarray(cfg.gravity_world)
     pose[:3, :3] = world[:3, :3]@tool_rotation(
-        tangent, normal, cfg.tilt_deg, roll, cfg.tilt_azimuth_deg, gravity=gravity_scan)
+        normal, cfg.tilt_deg, roll, cfg.tilt_azimuth_deg, gravity=gravity_scan)
     pose[:3, 3] = world[:3, :3]@(np.asarray(point)+unit(normal)*cfg.standoff_mm*.001)+world[:3, 3]
     return pose
 
@@ -84,4 +81,4 @@ def target_at(path, s, roll, world, cfg):
     if cfg.planning_mode in BOUNDED_PLANNING_MODES:
         from .regional import target_at as simple_target
         return simple_target(path, s, roll, world, cfg)
-    return pose_at(path.evaluate(s), unit(path.evaluate(s, 1)), path.normal(s), roll, world, cfg)
+    return pose_at(path.evaluate(s), path.normal(s), roll, world, cfg)

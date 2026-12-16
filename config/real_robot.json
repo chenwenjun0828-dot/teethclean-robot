@@ -1,0 +1,7 @@
+{
+  "jaw": "mandibular",
+  "region": "outer_front",
+  "planning_mode": "simple",
+  "pose_angles_deg": [6.37, 13.26, -0.4],
+  "standoffs_mm": [0, 1, 2, 3]
+}

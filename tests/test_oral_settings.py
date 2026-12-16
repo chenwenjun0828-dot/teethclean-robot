@@ -54,6 +54,23 @@ class OralSettingsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_section('MOUTH', path)
 
+    def test_retired_json_is_rejected_without_rewriting_or_creating_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            existing = Path(directory)/'oral.json'
+            source = b'{"width_mm": 70, "opening_deg": 5}'
+            existing.write_bytes(source)
+            for load, save, settings in ((load_mouth, save_mouth, load_mouth()),
+                                         (load_jaw, save_jaw, load_jaw())):
+                for path in (existing, Path(directory)/'missing'/'oral.json'):
+                    with self.subTest(load=load.__name__, path=path):
+                        with self.assertRaisesRegex(ValueError, r'\.py configuration'):
+                            load(path)
+                        with self.assertRaisesRegex(ValueError, r'\.py configuration'):
+                            save(settings, path)
+                        self.assertEqual(existing.read_bytes(), source)
+                        self.assertFalse((Path(directory)/'missing').exists())
+                        self.assertFalse(existing.with_suffix('.json.tmp').exists())
+
 
 if __name__ == '__main__':
     unittest.main()

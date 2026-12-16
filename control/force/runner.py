@@ -11,8 +11,6 @@ def main(argv=None):
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--target-force-n', type=float, default=1.)
     parser.add_argument('--force-limit-n', type=float, default=3.)
-    parser.add_argument('--mode', choices=('trajectory',), default='trajectory',
-                        help='Trajectory execution is the default; the legacy probe entry point was retired')
     parser.add_argument('--max-duration-s', type=float, default=60.,
                         help='Full-path execution time budget; unmet contact/path requirements cause failure')
     parser.add_argument('--trace-speed-mm-s', type=float, default=2.,
