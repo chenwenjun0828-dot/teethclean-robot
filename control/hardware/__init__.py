@@ -3,6 +3,7 @@
 from .protocol import HardwareBackend, HardwareState
 from .mock import MockHardwareBackend
 from .ur_robot import URRobotBackend
+from .kunwei import KunweiForceSensor
 
 
 def __getattr__(name):
@@ -12,6 +13,7 @@ def __getattr__(name):
     raise AttributeError(name)
 
 __all__ = [
+    'KunweiForceSensor',
     'HardwareBackend',
     'HardwareState',
     'MockHardwareBackend',
