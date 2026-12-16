@@ -22,12 +22,15 @@ class AdmittanceConfig:
     confirm_s: float = .2
     settle_s: float = .2
     unload_target_N: float = .4
+    air_return_stiffness_N_m: float = 300.
 
     def __post_init__(self):
         for name, value in asdict(self).items():
+            if name == 'target_force_N' and not isinstance(value, bool) and np.isfinite(value) and value == 0:
+                continue
             if isinstance(value, bool) or not np.isfinite(value) or value <= 0:
                 raise ValueError(name + ' must be positive and finite')
-        if not (self.unload_target_N < self.target_force_N < self.soft_force_N
+        if not ((self.target_force_N == 0 or self.unload_target_N < self.target_force_N < self.soft_force_N)
                 and self.tangent_slow_N < self.tangent_stop_N
                 and self.resultant_slow_N < self.soft_force_N
                 and self.unload_target_N < self.release_force_N < self.soft_force_N):
@@ -74,8 +77,17 @@ class RealAdmittanceCore:
         self.reset()
         self.offset_m = float(offset_m)
         self.velocity_m_s = float(velocity_m_s)
-        self.filtered_force_N = self.target_force_N = float(normal_force_N)
+        self.filtered_force_N = float(normal_force_N)
+        self.target_force_N = float(normal_force_N) if c.target_force_N > 0 else 0.
         self._ramp_to(c.target_force_N)
+
+    def sync_committed_offset(self, offset_m, velocity_m_s):
+        """Synchronize to the last accepted command after external limiting."""
+        if (not np.isfinite([offset_m, velocity_m_s]).all()
+                or abs(offset_m) > self.config.max_displacement_m
+                or abs(velocity_m_s) > self.config.max_normal_speed_m_s):
+            raise ValueError('Committed offset/velocity outside admittance bounds')
+        self.offset_m, self.velocity_m_s = float(offset_m), float(velocity_m_s)
 
     def step(self, normal_force_N, tangent_force_N, dt):
         if (not np.isfinite([normal_force_N, tangent_force_N, dt]).all()
@@ -84,7 +96,7 @@ class RealAdmittanceCore:
         c = self.config
         resultant = float(np.hypot(normal_force_N, tangent_force_N))
         self._blocked_s = self._blocked_s + dt if tangent_force_N >= c.tangent_stop_N else 0.
-        blocked = self._blocked_s >= c.confirm_s - 1e-12 or resultant >= c.soft_force_N
+        blocked = c.target_force_N > 0 and (self._blocked_s >= c.confirm_s - 1e-12 or resultant >= c.soft_force_N)
         if blocked and (self.state == 'NORMAL' or self._recovering):
             self.state = 'SOFT_UNLOAD'
             self._recovering = False
@@ -107,7 +119,8 @@ class RealAdmittanceCore:
         ramp = _smoothstep(self._ramp_elapsed / c.target_ramp_s)
         self.target_force_N = self._ramp_start + (self._ramp_end - self._ramp_start) * ramp
         self.filtered_force_N += -np.expm1(-dt/c.filter_time_s) * (normal_force_N-self.filtered_force_N)
-        equilibrium = (self.filtered_force_N-self.target_force_N) / c.damping_Ns_m
+        elastic_force = c.air_return_stiffness_N_m*self.offset_m if c.target_force_N == 0 else 0.
+        equilibrium = (self.filtered_force_N-self.target_force_N-elastic_force) / c.damping_Ns_m
         velocity = equilibrium + (self.velocity_m_s-equilibrium)*np.exp(-c.damping_Ns_m*dt/c.virtual_mass_kg)
         velocity = np.clip(velocity, self.velocity_m_s-c.max_normal_accel_m_s2*dt,
                            self.velocity_m_s+c.max_normal_accel_m_s2*dt)

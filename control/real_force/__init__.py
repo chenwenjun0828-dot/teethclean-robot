@@ -7,3 +7,14 @@ from .gravity_comp import GravityCompensator
 
 __all__ = ['AdmittanceConfig', 'RealAdmittanceCore', 'SafetyGuard', 'TrajectoryLoader',
            'URRTDETransport', 'RTDEState', 'GravityCompensator']
+
+
+def __getattr__(name):
+    # Keep python -m ...run_real_force free of eager runpy imports.
+    if name in ('RealForceRunner', 'RunnerConfig'):
+        from .run_real_force import RealForceRunner, RunnerConfig
+        return {'RealForceRunner': RealForceRunner, 'RunnerConfig': RunnerConfig}[name]
+    raise AttributeError(name)
+
+
+__all__ += ['RealForceRunner', 'RunnerConfig']

@@ -108,6 +108,24 @@ class URRTDETransport:
             raise
         # A reconnect intentionally does not clear a previous stop latch.
 
+    def read_tcp_offset(self):
+        self._require_connected()
+        return finite_vector(self._control.getTCPOffset(), 6, 'active TCP offset')
+
+    def inverse_kinematics(self, pose_6d, qnear):
+        self._require_connected()
+        pose = finite_vector(pose_6d, 6, 'IK pose')
+        near = finite_vector(qnear, 6, 'IK seed')
+        if not self._control.getInverseKinematicsHasSolution(pose.tolist(), near.tolist()):
+            raise ValueError('No IK solution for requested TCP')
+        return finite_vector(self._control.getInverseKinematics(pose.tolist(), near.tolist()), 6, 'IK solution')
+
+    def forward_kinematics(self, q, active_tcp):
+        self._require_connected()
+        joints = finite_vector(q, 6, 'FK joints')
+        offset = finite_vector(active_tcp, 6, 'FK active TCP')
+        return finite_vector(self._control.getForwardKinematics(joints.tolist(), offset.tolist()), 6, 'FK TCP pose')
+
     def read_force(self):
         self._require_connected()
         if self._wrench_provider is None:

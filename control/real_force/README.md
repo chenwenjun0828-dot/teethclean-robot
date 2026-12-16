@@ -1,6 +1,6 @@
-# UR7e 离线力控核心
+# UR7e 力控组件与执行入口
 
-本目录只依赖标准库和 NumPy，不导入 MuJoCo、Open3D 或 ROS；无机器人执行入口。
+数学与编排依赖标准库、NumPy/SciPy，不导入 MuJoCo、Open3D 或 ROS；真实连接在显式运行硬件入口时延迟导入 ur_rtde。
 批准方案及验证记录见 [第 1 步设计](../../docs/superpowers/specs/2026-12-15-ur7e-real-force-step1-design.md)。
 
 ## 导纳
@@ -196,3 +196,103 @@ python -m unittest tests.test_real_force_core tests.test_real_force_transport_gr
 本步的标定 CLI 用 RTDEReceive 只读采集。传输层的 move/servo 方法仍须由后续执行层接入
 SafetyGuard；此处没有完整真机力控循环。原始 SI 力可能包含负载重力，本步不调整 raw 3.5 N
 保护阈值。SDK 版本、现场单位和安装旋转、设备停止性能均尚无本步真机验收结果。
+
+## 第 3 步：主循环、空中试手与闭环日志
+
+批准方案：[第 3 步设计](../../docs/superpowers/specs/2026-12-16-ur7e-real-force-step3-design.md)。
+入口为 `python -m control.real_force.run_real_force`；目标调度率 125 Hz，默认 speed-scale=.25。
+本次验收使用注入的响应式 mock；未连接真实机器人，不能据此宣称硬实时、避碰或贴牙力控验收。
+
+```bash
+python -m control.real_force.run_real_force --help
+# 只有完成坐标/工具/单位/轨迹与进场路径核验后，才在现场使用此入口：
+python -m control.real_force.run_real_force \
+  --robot-ip ROBOT_IP --sensor-ip 192.168.50.25 --sensor-port 5152 \
+  --trajectory APPROVED_TRAJECTORY.json --gravity-calib GRAVITY_CALIB.json \
+  --execution-config REVIEWED_EXECUTION.json \
+  --out outputs/new_air_run --rate-hz 125 --target-force-n 0 \
+  --emergency-force-n 3.5 --air-lift-m 0.02 \
+  --t-start 1.0 --t-end 3.0 --speed-scale 0.25 --keyboard
+```
+
+路径、截段时间和 IP 为现场输入；out 必须不存在，运行不会覆盖旧日志。
+`--keyboard` 复用既有 KeyboardControl：预检后按 S 开始，Space/EOF/监听异常停止且不续跑。
+等待 S、查询与异步 moveJ 对齐期间也检查停止事件和力反馈。无 --keyboard 时预检通过后直接对齐。
+键盘沿用原监听器，输入轮询与 SDK 内部阻塞可能带来延迟，不能将 Space 当作实体急停。
+
+### 执行配置
+
+以下为**字段结构说明**，省略的数值/证据必须来自现场确认，不能照填单位阵或假审核字符串：
+
+| 字段 | 契约 |
+| --- | --- |
+| trajectory_sha256 / gravity_calib_sha256 | 所选两个文件原始字节的 SHA256 |
+| mode | air（目标 0）或 contact（正目标，如 .8/1.0 N） |
+| reviewed_by / coordinate_evidence / tcp_evidence / entry_path_evidence | 负责人及对应现场证据定位 |
+| T_base_planning_world | 4×4 planning_world→robot base 变换，平移 m |
+| R_flange_tcp | 3×3 TCP→flange 固定旋转 |
+| active_tcp_offset | `[x,y,z,rx,ry,rz]`，m/rad，须与控制器 active TCP 一致 |
+| force_scale_to_n / torque_scale_to_nm | 设备原始单位→N / N·m，各自独立的正系数 |
+| max_entry_distance_m | 已审核进场路径允许的最大平移距离；同时检查实际累计进场位移 |
+| normal_base | AIR 模式中显式给出的 base 系外法向单位向量 |
+| lift_direction_base | air-lift-m>0 时必填，base 系经确认的安全抬升方向单位向量 |
+| normal_reference | contact 模式用：source_evidence、frame=planning_world、原轨迹 times_s 和单位 vectors |
+
+contact 法向按源时间插值并归一化；需覆盖截段，连续节点夹角不超过 15°，不接受法向翻转，
+不从工具轴或网格重新生成法向。world→base 变换、全局抬升和法向偏移各施加一次。
+`synthetic_test_data=true` 仅供 Python 注入 mock 的离线测试；CLI 永远不接受它作为真实运动授权。
+
+轨迹必须有 TCP、明确的 `tcp_reference_frame=planning_world`，以及 source 中明确的
+execution_ready=true、robot_execution_allowed=true、simulation_only=false。
+任意已知 source/root 的 geometry_only、simulation_only=true、禁止执行字段都会导致拒绝；
+外部配置不能覆盖源禁令。当前 employment 的精简关节 JSON 不能直接用于这个入口。
+负责人/证据字段存在不代表独立碰撞、标定或现场安全验收已完成，来源报告仍须由现场核实。
+
+标定坐标链为 `R_base_sensor = R_base_tcp @ R_flange_tcp.T @ R_flange_sensor`。
+力先转 SI 再补偿；raw 与**未滤波**补偿后任一合力超 3.5 N 都停止，低通和死区不掩盖冲击。
+力矩通道验证有限性并按独立尺度换算，但没有重心/力矩补偿，日志不宣称六轴全补偿。
+原始力含负载重力；如果负载本身已超 raw 阈值，启动会拒绝，不在本步豁免它。
+
+### 模式和执行顺序
+
+目标 0 使用 AIR 导纳：`M*x_ddot+B*x_dot+300*x=Fn`，质量 5 kg、阻尼 300 N·s/m，
+仅空中模式有回位刚度。正外力沿指定法向退让，撤力后回位，不启用正接触目标或 .4 N 卸载目标。
+目标 .8–1 N 保留第 1 步非零目标核心；尚未宣称它与 wyh 仿真算法等价，不改写原仿真策略。
+
+启动前需 .5 s 新鲜、静止的无载数据，默认未滤波补偿残余合力 <=.2 N；首帧等待最多 3 s。
+每个新帧才推进滤波状态。缺帧、倒退时间戳、NaN/Inf、力龄>30 ms、机器人时间戳断流都会停止。
+等待 S 后重新预检；截段/抬升后的 TCP 先 IK 查询（源 q 作 qnear），分支差最大 .2 rad，
+再用显式 active TCP 的 FK 核对位置 .5 mm、姿态 .5°；不自动更改 TCP。
+异步 moveJ(speed=.1, accel=.2) 后，持续检查安全并确认 q/TCP 到位、关节停稳 .2 s，最长 30 s。
+moveJ 轨迹是关节运动，不保证器械走直线，必须有单独现场进场路径审核。
+
+伺服阶段把名义 TCP、抬升和法向偏移合成后再过护栏。最终每拍位置范数/法向增量限 .3 mm，
+姿态增量 >.5° 则停止；四元数转轴角选择接近上次命令的等价分支。内部状态同步到已发送偏移，
+限幅拍冻结名义时间；持续不推进超过 5 s 停止。正常按 `dt*speed_scale*feed_scale` 推进时间。
+末端需实际下发并根据后续实际 TCP/q 反馈持续确认到位、停稳，接受请求本身不算完成。
+
+使用绝对单调 deadline，不补发积压点。观测间隔/单拍 SDK 或计算时间超过 20 ms 停止；
+总伺服时间预算默认 `duration/speed_scale*5+30 s`，SDK 内部卡死仍无法由 Python 可靠打断。
+Python 注入 RunnerConfig 可设置预算/预检残余阈值；CLI 不暴露绕过保护的开关。
+
+### 输出与离线使用
+
+`force_loop_trace.csv` 记录阶段、各时间戳/帧龄、原始/SI/补偿力、Fn/Ft、目标/偏移/进给比、
+虚拟时间、实际/请求/已发 TCP、关节、限幅和故障。缺失/非法观测使用空字段或 JSON null，
+不伪造零力。CSV 通过有界队列异步落盘，队列满/写线程异常要求停机。
+
+`run_summary.json` 记录 completed/rejected/E_STOP/interrupted/fault、主原因、清理错误、
+停止确认、运动发送与虚拟进度、峰值力/帧龄、周期/频率、配置及输入指纹。
+异常/Space 后先 emergency_stop，再独立尝试 disconnect，最后 sensor.stop、关闭键盘与日志。
+任一清理失败都会保留错误；停止未确认不得报告正常完成。正常返回 0，其余返回 2。
+磁盘损坏时仍先落实硬件清理；无法保存 summary 会明确抛出错误，无法保证文件完整。
+
+Python API：RealForceRunner 的 transport/sensor/trajectory/compensator/guard/core/keyboard/
+clock/wait/logger_factory 均可注入；每个 runner 只允许 run 一次，故障后无自动复位或续跑。
+mock_mode 仅是测试依赖明确标记，命令行无此选项。
+
+第 1、2、3 步及既有相关契约的完整离线命令：
+
+```bash
+python -m unittest tests.test_real_force_core tests.test_real_force_transport_gravity tests.test_real_force_loop tests.test_ros1_hardware tests.test_keyboard_hardware -v
+```
