@@ -107,3 +107,92 @@ python -m unittest tests.test_real_force_core -v
 
 测试数据使用系统临时目录，TCP 使用 mock socket；禁止依赖的导入/采样检查在隔离子进程中执行。
 这些测试不替代硬件标定、补偿、实时性、独立看门狗或真实停止响应验证。
+
+## 第 2 步：RTDE 传输与全姿态重力补偿
+
+实现依据：[第 2 步批准方案](../../docs/superpowers/specs/2026-12-16-ur7e-real-force-step2-design.md)。
+本步保持第 1 步导纳策略不变，尚未完成与 wyh 仿真控制器的等价迁移。
+
+`URRTDETransport(host, control_factory=..., receive_factory=...)` 在显式 connect 时
+构造 SDK 接口；未注入工厂时才导入 rtde_control/rtde_receive。构造、普通导入、单测和 CLI
+--help 不需要 ur_rtde。connect(host) 也兼容 URRobotBackend 的委托调用。
+
+read_state 返回 RTDEState（HardwareState 子类）：q/dq 单位 rad、rad/s；tcp_pose 是
+UR 的 `[x,y,z,rx,ry,rz]`（m/旋转向量 rad），R_base_tcp 为 TCP→base 的旋转矩阵；
+继承的 tcp_pose_m 保持 4×4 齐次矩阵。time_s 为机器人时间，received_monotonic_s 为本地
+读取时间；多个 SDK getter 并非硬件原子快照。无 SI 六轴 wrench_provider 时，force_valid
+为 false、wrench_N_m 为 NaN，read_force 明确报错，不返回虚构零力。
+
+运动入口：move_j(q, speed=.1, accel=.2) 是异步 moveJ，返回成功只表示接受请求；
+servo_l/servo_j 默认周期 .008 s、lookahead .1 s、gain 300。实际循环调度、到位确认、
+路径与力保护由后续执行层负责。command_joint_position 对接 servo_j；速度模式明确未实现。
+
+emergency_stop 首先锁存软件故障，尝试 servoStop、stopL，moveJ 模式额外调用 stopJ；
+并发在途指令返回后再次落实停止。后续运动被拒绝，停止请求不等待运动派发锁。
+disconnect 先停止，检查持续更新的关节速度 <.01 rad/s、TCP 线速度 <.001 m/s，稳定 .2 s，
+最多等待 5 s，再 stopScript、断开控制/接收接口。失败仍尝试所有清理，抛 stop_unconfirmed。
+成功 disconnect 也保留软件停止锁存；重新连接不会自动允许运动。
+reset_emergency_stop 必须显式调用，有未解决停止错误、无新鲜停稳反馈或确认中出现新停止
+请求时拒绝复位。SDK 内部调用可能阻塞，以上超时无法中断一个卡在 SDK 内部的调用；
+不承诺硬实时响应，也不代替实体急停或现场停止距离测试。
+
+### 补偿模型
+
+```python
+from control.real_force import GravityCompensator
+
+comp = GravityCompensator(R_flange_sensor=known_mount_rotation)
+fit = comp.fit_from_samples(rotations_base_sensor, raw_forces_sensor_N)
+comp.save('outputs/new_calibration/gravity_calib.json')
+restored = GravityCompensator.load('outputs/new_calibration/gravity_calib.json')
+external_force_base_N = restored.compensate(raw_force_sensor_N, R_base_sensor)
+```
+
+所有输入力必须已经转换为 N。模型为 `F_raw = bias + R_base_sensor.T @ g_world + F_ext_sensor`。
+g_world 是机器人 base 系中的负载重力**力向量 N**；质量为其范数 / 9.80665，不能将它
+当作加速度或 planning_world 向量。仅指定 mass_kg 时假定重力沿 base -Z；倾斜基座应拟合或
+显式提供 g_world。R_A_B 表示 B→A，R_flange_sensor 是固定 sensor→flange 安装旋转。
+fit 要求至少 6 个不同姿态，检查秩与条件数，返回逐姿态残差和 RMS；不会标定力矩或重心。
+
+默认不滤波、无死区。filter_order=1/2 启用一个或两个串联一阶低通极点，cutoff_hz 默认 10，
+此时 compensate 必须传正 dt（秒）；滤波在 base 系进行。reset_filter 后首帧按当前补偿力
+初始化，避免零初值的瞬态。deadband_N 采用径向连续死区：区内为零，区外扣除相同幅值并保持
+方向。顺序是补偿→旋转→滤波→死区；数据异常报错，不转换成零力。JSON 校验单位与矩阵，
+原子创建，拒绝覆盖；同目录硬链接发布若文件系统不支持会明确失败。
+
+### 示教器人工摆姿标定
+
+先通过示教器人工摆姿，停稳后按回车；程序不启用 freedrive、不上传控制脚本、不下发运动。
+准备两个 JSON 文件，内容分别是已确认的 3×3 R_flange_sensor 与 R_flange_tcp 数组，
+例如 `[[...],[...],[...]]`。不得为了运行而假填单位阵。
+
+```bash
+python -m control.real_force.calibrate_gravity --help
+python -m control.real_force.calibrate_gravity \
+  --robot-ip ROBOT_IP --sensor-ip 192.168.50.25:5152 \
+  --force-scale-to-n CONFIRMED_SCALE \
+  --mount-rotation-json MOUNT_ROTATION.json \
+  --tcp-in-flange-json TCP_ROTATION.json \
+  --poses 8 --out outputs/new_calibration/gravity_calib.json
+```
+
+CONFIRMED_SCALE 是经过确认的设备单位→N 的正系数；若原始输出已是 N，填 1。
+参考脚本写有 Kg，无法据此确定实际设备单位。本步不自动猜测或修改传感器单位配置。
+R_base_sensor = R_base_tcp @ R_flange_tcp.T @ R_flange_sensor；不直接把 TCP 姿态当传感器姿态。
+
+默认采集 8 姿态，可选 6/7/8；每姿态 1 s，至少 20 个不同时间戳的新帧，覆盖该窗口，
+帧龄不超过 30 ms。Std_3D 是各轴样本标准差（ddof=1）的范数，必须 <.05 N；关节速度
+须 <.01 rad/s，姿态漂移 <.5°。无效窗口拒绝并允许重采，Ctrl+C 清理两个连接。
+采集成功保存标定和同目录 `gravity_calib.samples.json`，后者含设备原始帧、转换尺度、
+姿态、速度及拟合诊断。两文件分别原子发布，后一步失败可能保留诊断，程序会报错；不覆盖已有输出。
+运行时应选择 outputs 下的新目录，CLI 缺省文件名 gravity_calib.json 仅为参数兼容，不建议在源码根目录采集。
+
+离线完整测试命令：
+
+```bash
+python -m unittest tests.test_real_force_core tests.test_real_force_transport_gravity tests.test_ros1_hardware -v
+```
+
+本步的标定 CLI 用 RTDEReceive 只读采集。传输层的 move/servo 方法仍须由后续执行层接入
+SafetyGuard；此处没有完整真机力控循环。原始 SI 力可能包含负载重力，本步不调整 raw 3.5 N
+保护阈值。SDK 版本、现场单位和安装旋转、设备停止性能均尚无本步真机验收结果。
