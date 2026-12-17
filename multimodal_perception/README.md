@@ -46,6 +46,36 @@ $py = "D:\anaconda\envs\pytorch-gpu\python.exe"
 | `replay_closed_loop_day3.py` | 用 day3 回放 A、C，并保存对比图 |
 | `render_replay_animation.py` | 二维示意图 GIF |
 | `mujoco_replay.py` | 在 UR7e 场景里沿牙面做运动学回放 |
+| `generate_mock_sessions_v2.py` | 生成 4 天 × 8 段 v2 模拟会话（随机时序、渐变危险、跨天漂移、退化窗口） |
+| `reliability_estimator.py` | 不看标签，从信号本身估计各模态可靠性 ρ̂ |
+| `diagnose_v2.py` | v2 上的单模态 / 拼接 / 可靠性融合 / 消融对比表 |
+| `test_reliability_estimator.py` | 可靠性估计器与 v2 数据集的单元测试 |
+
+## 1b. v2 模拟会话（当前使用）
+
+v1 的问题是每个模态单独就能分全四类、ρ 是生成器直接给的、危险是阶跃，A/C 两组会在同一个采样点触发。v2 针对这四点重做：
+
+```powershell
+& $py multimodal_perception\generate_mock_sessions_v2.py
+& $py multimodal_perception\diagnose_v2.py
+Push-Location multimodal_perception; & $py -m unittest test_reliability_estimator; Pop-Location
+```
+
+写出 `data/multimodal_sessions_v2/day{1..4}/session_01`–`session_08`，每段 10 秒，共 32 段。与 v1 的区别：
+
+| 方面 | v1 | v2 |
+| --- | --- | --- |
+| 时序 | 固定节拍 | 每段随机，状态时长 0.8–3.5 s |
+| 危险 | 阶跃，A/C 同时触发 | 0.8–1.2 s 平滑前兆，再进入 S3；真实 `Fz` 过 1.6 N 才标 S3 |
+| 可靠性 | 流文件自带 `rho_*` | 流文件里没有；真实质量只在 `quality_oracle.npz`，仅供评估 |
+| 跨天 | 三天同分布 | 第四天最差（雾更多、沉积对比度更低、麦克风增益 0.59） |
+| 传感器 | 理想 | 力零偏 ±0.15 N、配准偏差 ±0.15 mm，测量值与真值分开存 |
+
+划分固定为 day1–2 训练、day3 验证选权重、day4 测试。数据集的 `reliability` 参数三选一：`"estimate"`（默认用于训练和回放，由 `reliability_estimator.py` 算）、`"oracle"`（只用于评估上界和分组）、`"file"`（v1）。
+
+可靠性估计用的是物理症状而不是标签：视觉看灰度对比度和变亮，力觉看四阶差分的中位数噪声底（接触阶跃只影响 4 个点，纹波被压掉），声觉看 2–16 kHz 的谱平坦度。阈值在 `QualityThresholds`，真机上应从一段已知干净的空转数据标定。
+
+`diagnose_v2.py` 输出 `outputs/diagnose_v2/table.md` 和 `results.json`：每个配置在 day3 的 Macro-F1、day4 的 Macro-F1 / Acc / ECE / 各类 F1、清洁窗与退化窗的 F1，以及 day4 每个危险段首次 S3 报警相对起始时刻的延迟。
 
 ## 1. 模拟会话
 

@@ -4,6 +4,7 @@ from .protocol import HardwareBackend, HardwareState
 from .mock import MockHardwareBackend
 from .simulation import MujocoHardwareBackend
 from .ur_robot import URRobotBackend
+from .kunwei import KunweiForceSensor
 
 __all__ = [
     'HardwareBackend',
@@ -11,4 +12,5 @@ __all__ = [
     'MockHardwareBackend',
     'MujocoHardwareBackend',
     'URRobotBackend',
+    'KunweiForceSensor',
 ]

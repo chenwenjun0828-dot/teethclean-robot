@@ -8,6 +8,8 @@ import torch
 from scipy.signal import stft
 from torch.utils.data import Dataset
 
+from reliability_estimator import audio_quality, force_quality, vision_quality
+
 
 def build_mel_filterbank(sr: int = 48000, n_fft: int = 1024, n_mels: int = 96, fmin: float = 100.0, fmax: float = 18000.0) -> np.ndarray:
     """纯 NumPy 构建 Mel 滤波器组，避免依赖 librosa/torchaudio"""
@@ -41,9 +43,11 @@ class AsyncSessionDataset(Dataset):
         window_s: float = 0.40,
         stride_steps: int = 2,   # labels 为 50Hz(20ms)，stride_steps=2 即每 40ms 切一个窗口
         max_age_s: float = 0.45,
+        reliability: str = "file",  # "file": 流文件里的 rho；"oracle": quality_oracle.npz；"estimate": 由信号估计
     ):
         self.window_s = window_s
         self.max_age_s = max_age_s
+        self.reliability = reliability
         self.mel_fb = build_mel_filterbank(sr=48000, n_fft=1024, n_mels=96)
 
         self.sessions: List[Dict] = []
@@ -85,21 +89,34 @@ class AsyncSessionDataset(Dataset):
         df_norm = np.clip(np.linalg.norm(dw[:, :3], axis=1, keepdims=True) / 20.0, 0.0, 5.0)
         force_10d = np.concatenate([w6, f_tan, fz, dfz, df_norm], axis=1).astype(np.float32)
 
+        # v1 流文件自带 rho；v2 流文件不带，退化到 quality_oracle.npz（只用于评估）
+        oracle_path = sess_dir / "quality_oracle.npz"
+        if "rho_v" in vis.files:
+            rho_v, rho_f, rho_a, t_rho_a = vis["rho_v"], frc["rho_f"], np.array(ameta["rho_a"], dtype=np.float32), np.array(ameta["rho_a_timestamps_s"], dtype=np.float64)
+        else:
+            orc = np.load(oracle_path)
+            tq = orc["timestamps_s"]
+            rho_v = np.interp(vis["timestamps_s"], tq, orc["q_v"]).astype(np.float32)
+            rho_f = np.interp(tf, tq, orc["q_f"]).astype(np.float32)
+            t_rho_a = np.arange(0.0, len(raw_audio) / sr, 0.02) + float(ameta["t0_s"])
+            rho_a = np.interp(t_rho_a, tq, orc["q_a"]).astype(np.float32)
+
         return {
             "t0": float(meta["t0_monotonic_s"]),
             "t_v": vis["timestamps_s"],
             "frames": vis["frames_uint8"],
-            "rho_v": vis["rho_v"].astype(np.float32),
+            "rho_v": rho_v,
             "t_f": tf,
             "force_10d": force_10d,
-            "rho_f": frc["rho_f"].astype(np.float32),
+            "raw_fz": w6[:, 2],
+            "rho_f": rho_f,
             "t_r": geo["timestamps_s"],
             "geom_6d": geo["geom_6d"].astype(np.float32),
             "audio": raw_audio,
             "sr": sr,
             "t_a0": float(ameta["t0_s"]),
-            "t_rho_a": np.array(ameta["rho_a_timestamps_s"], dtype=np.float64),
-            "rho_a": np.array(ameta["rho_a"], dtype=np.float32),
+            "t_rho_a": t_rho_a,
+            "rho_a": rho_a,
             "t_lbl": lbl["timestamps_s"],
             "states": lbl["states"].astype(np.int64),
         }
@@ -169,6 +186,13 @@ class AsyncSessionDataset(Dataset):
         a_tok_times = t_now - ages_a
         rho_a = np.interp(a_tok_times, s["t_rho_a"], s["rho_a"]).astype(np.float32)
         valid_a = np.ones(20, dtype=bool)
+
+        if self.reliability == "estimate":
+            if len(v_mask_idx) > 0:
+                rho_v[-len(v_mask_idx):] = vision_quality(imgs)
+            q_f = force_quality(s["raw_fz"][f_idx]) if len(f_idx) > 0 else 0.0
+            rho_f[:] = q_f
+            rho_a[:] = audio_quality(audio_mel)
 
         # 4. 最新几何先验 G_t (6 维，做温和尺度归一化)
         r_idx = int(np.searchsorted(s["t_r"], t_now, side="right") - 1)

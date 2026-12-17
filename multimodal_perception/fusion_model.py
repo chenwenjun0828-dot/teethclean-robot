@@ -21,6 +21,17 @@ class FusionConfig:
     use_time_bias: bool = True    # b_time(t - tau)
     use_event_bias: bool = True   # lambda_e * c(tau)
     use_reliability_gate: bool = True  # log(rho + eps)
+    reliability_beta: float = 1.0      # 1 即原公式；>1 只放大负惩罚，不改变 floor
+
+
+RELIABILITY_FLOOR = 0.45
+
+
+def reliability_penalty(reliabilities: torch.Tensor, beta: float = 1.0) -> torch.Tensor:
+    """beta * min(0, log(rho / floor))。rho 不低于 floor 时惩罚为 0。beta=1 为原公式。"""
+    rel = reliabilities.clamp(min=0.0, max=1.0)
+    penalty = torch.clamp(torch.log(rel + 1e-6) - math.log(RELIABILITY_FLOOR), max=0.0)
+    return penalty if beta == 1.0 else beta * penalty
 
 
 class ResidualBlock2D(nn.Module):
@@ -224,8 +235,9 @@ class GeometryEventReliabilityFusion(nn.Module):
             scores = scores + self.lambda_e * event_scores
 
         if self.cfg.use_reliability_gate:
-            eps = 1e-6
-            scores = scores + torch.log(reliabilities.clamp(min=0.0, max=1.0) + eps)
+            # 只惩罚明显失效的 token。直接 log(rho) 会把 rho≈0.4–0.7 的临界窗口一并压掉，
+            # 这些窗口仍带类别信息，无门控模型用得上，门控反而更差。
+            scores = scores + reliability_penalty(reliabilities, beta=self.cfg.reliability_beta)
 
         # Mask 掉缺失/过期/未来数据
         scores = scores.masked_fill(~valid_mask, -1e9)
