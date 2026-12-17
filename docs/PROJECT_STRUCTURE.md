@@ -2,13 +2,17 @@
 
 当前运行时只有一条主链：`perception -> planning -> control`，由 `pipeline` 负责串接。
 
-真实 D405 采集与标定由外部工程完成；本仓库通过 `perception.sessions` 读取已发布
-optical 数据包，或通过 `perception/workflow.py` 运行仿真感知。独立 D405 采集和固定
-外置相机标定源码已退役，`assets/calibration/` 与 `assets/perception/sessions/` 仍是有效输入。
+真实 D405 采集、双颌人工+多尺度 ICP 配准、UR7e 标称正运动学、手眼光学链转换及 optical session
+组装由 `perception/acquisition/`、`perception/registration/manual_real.py` 与
+`perception/coordinate_conversion/` 提供；已发布 optical 数据包由 `perception.sessions` 读取，
+仿真感知由 `perception/workflow.py` 运行。固定外置相机标定（`eye-to-hand`）已退役，
+`assets/calibration/` 与 `assets/perception/sessions/` 为有效标定与历史快照资产。
 
 | 目录 | 职责 |
 | --- | --- |
-| `perception/registration/` | RGB-D/点云配准和配准质量检查 |
+| `perception/acquisition/` | RealSense D405 预览、冻结、ROI 裁剪、离线重裁与 SDK 出厂外参读取 |
+| `perception/registration/` | RGB-D/点云配准（含真实点云人工选点+三尺度 ICP 与双颌叠加查看）和配准质量检查 |
+| `perception/coordinate_conversion/` | UR7e 标称 FK、手眼 `color_optical` 坐标链、有界 SVD 正交化与 optical session 自动组装 |
 | `perception/gingival_extraction/` | 从彩色口扫提取牙龈线和清理中间结果 |
 | `perception/tooth_segmentation/` | CrossTooth 预测验证、实例清理和牙齿标签 |
 | `perception/regions/` | 六区域分区、逐牙平面、连续曲线、端点裁剪和牙间连续性保留 |
@@ -26,7 +30,7 @@ optical 数据包，或通过 `perception/workflow.py` 运行仿真感知。独�
 | `control/force/` | 独立恒力和接触轨迹验证 |
 | `control/hardware/` | Mock、MuJoCo、预留逐点真机接口，以及 ROS 1 轨迹导出/核对/受保护位置回放 |
 | `pipeline/` | 完整 pipeline、感知结果到规划与执行的衔接、口腔设置和输出策略 |
-| [`pipeline/real_robot/`](../pipeline/real_robot/README.md) | 读取真实配准 session，独立规划 0、1、2、3 mm 四档并离线核对 MoveIt 文件，保留来源限制 |
+| [`pipeline/real_robot/`](../pipeline/real_robot/README.md) | 真机全流程入口：支持 D405 采集/已有采集/已有双颌配准自动组装 optical session，或直接读取已有 session，独立规划 0、1、2、3 mm 四档并打包 MoveIt / `ur_rtde` 双执行器 |
 | `tests/` | 根目录回归测试，包含全部 Planning 测试与跨模块契约测试 |
 | `assets/simulation/` | MuJoCo 场景、机器人、牙颌、口腔和工具网格 |
 | `assets/source_cad/` | 英文命名的源 CAD 与扫描网格 |

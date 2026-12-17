@@ -229,3 +229,185 @@ class RealRobotTests(unittest.TestCase):
             root, report = self.batch()
         self.assertIn('scripts differ', report['error'])
         self.assertFalse((root / 'robot_package').exists())
+
+
+class RealRobotFullPerceptionTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='real robot perc ')
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.session = self.root / 'built_session'
+        self.session.mkdir()
+        self.manifest = self.session / 'planning_input_manifest.json'
+        write_json(self.manifest, {})
+        self.enterContext(redirect_stdout(StringIO()))
+        self.enterContext(redirect_stderr(StringIO()))
+
+    def test_perception_config_rejects_retired_fixed_camera_and_non_optical(self):
+        from pipeline.real_robot import perception_stage
+
+        base = read_json(perception_stage.DEFAULT_PERCEPTION_CONFIG)
+        cfg_file = self.root / 'bad_perc.json'
+        write_json(cfg_file, {**base, 'T_base_camera_m': [[1, 0, 0, 0]] * 4})
+        with self.assertRaises(ValueError):
+            perception_stage.load_perception_settings(cfg_file)
+        bad_cal = dict(base['calibration'], handeye_frame='declared')
+        write_json(cfg_file, {**base, 'calibration': bad_cal})
+        with self.assertRaises(ValueError):
+            perception_stage.load_perception_settings(cfg_file)
+
+    def test_rtde_joint_reader_is_read_only_and_checks_stationary(self):
+        from types import SimpleNamespace
+        from pipeline.real_robot.perception_stage import read_robot_joints_rtde
+
+        disconnected = []
+
+        class FakeReceiver:
+            def __init__(self, ip, freq, dq=None):
+                self.ip, self.freq = ip, freq
+                self._dq = [0.0] * 6 if dq is None else dq
+
+            def isConnected(self):
+                return True
+
+            def getActualQ(self):
+                return [-1.0, -1.5, -1.2, -0.5, 2.0, -2.5]
+
+            def getActualQd(self):
+                return self._dq
+
+            def getRobotMode(self):
+                return 7
+
+            def getSafetyMode(self):
+                return 1
+
+            def getTimestamp(self):
+                return 123.45
+
+            def disconnect(self):
+                disconnected.append(self.ip)
+
+        fake_mod = SimpleNamespace(RTDEReceiveInterface=lambda ip, freq: FakeReceiver(ip, freq))
+        obs = read_robot_joints_rtde('192.168.1.102', receive_module=fake_mod)
+        self.assertEqual(obs['source'], 'ur_rtde_read_only_capture')
+        self.assertFalse(obs['robot_execution_allowed'])
+        self.assertEqual(disconnected, ['192.168.1.102'])
+
+        moving_mod = SimpleNamespace(
+            RTDEReceiveInterface=lambda ip, freq: FakeReceiver(ip, freq, dq=[0.05, 0, 0, 0, 0, 0])
+        )
+        with self.assertRaises(ValueError):
+            read_robot_joints_rtde('192.168.1.102', receive_module=moving_mod)
+        self.assertEqual(len(disconnected), 2)
+
+    def test_resolve_joint_observation_mutual_exclusion(self):
+        from pipeline.real_robot.perception_stage import resolve_joint_observation
+
+        with self.assertRaises(ValueError):
+            resolve_joint_observation(
+                self.root / 'obs.json',
+                joint_positions_deg=[0, 0, 0, 0, 0, 0],
+                robot_ip='192.168.1.102',
+            )
+        with self.assertRaises(ValueError):
+            resolve_joint_observation(self.root / 'obs.json', interactive=False)
+        path, obs = resolve_joint_observation(
+            self.root / 'obs.json', joint_positions_deg=[-72.78, -111.37, -101.82, -30.36, 134.63, -144.64]
+        )
+        self.assertTrue(path.is_file())
+        self.assertFalse(obs['robot_execution_allowed'])
+
+    def test_run_full_pipeline_perception_only_skips_planning(self):
+        fake_summary = dict(status='completed', source='registrations', session_dir=str(self.session))
+        with patch.object(workflow, 'run_perception_stage', return_value=(self.session, fake_summary)) as stage, \
+                patch.object(workflow.planning_cli, 'main') as plan:
+            root, report = workflow.run_full_pipeline(
+                source='registrations',
+                perception_only=True,
+                output_root=self.root / 'runs',
+            )
+        stage.assert_called_once()
+        plan.assert_not_called()
+        self.assertEqual(report['status'], 'perception_completed')
+        self.assertEqual(report['session'], str(self.session))
+        self.assertTrue((root / 'pipeline_report.json').is_file())
+
+    def test_run_full_pipeline_chains_perception_to_packaging(self):
+        fake_summary = dict(status='completed', source='registrations', session_dir=str(self.session))
+        with patch.object(workflow, 'run_perception_stage', return_value=(self.session, fake_summary)), \
+                patch.object(workflow, 'check_session', return_value=sha256(self.manifest)), \
+                patch.object(workflow.planning_cli, 'main', side_effect=mock_plan), \
+                patch.object(workflow, 'export_plan', side_effect=mock_export):
+            root, report = workflow.run_full_pipeline(
+                source='registrations',
+                output_root=self.root / 'runs',
+            )
+        self.assertEqual(report['status'], 'package_created', report)
+        self.assertEqual(report['perception']['source'], 'registrations')
+        self.assertTrue((root / 'robot_package/delivery_manifest.json').is_file())
+
+    def test_camera_source_stage_reuses_single_frozen_frame_for_both_jaws(self):
+        from pipeline.real_robot import perception_stage
+        from tests.test_real_perception_conversion import _capture_cfg, _synthetic_rgbd_frame
+
+        frame = _synthetic_rgbd_frame()
+        calls = []
+
+        def fake_live(settings, *, serial=None, preview=True, select_roi=True, on_freeze=None):
+            frozen_obs = on_freeze(frame) if on_freeze else None
+            cfg = {**settings, **_capture_cfg([2, 2, 45, 35])}
+            return frame, cfg, frozen_obs
+
+        def fake_register(cam_path, scan_path, out_dir, **kwargs):
+            out = Path(out_dir)
+            out.mkdir(parents=True)
+            write_json(out / 'registration_report.json', dict(status='completed', coordinate_outputs={}))
+            calls.append((Path(cam_path).parent.parent.name, Path(scan_path).name))
+            return out
+
+        def fake_build_session(*args, **kwargs):
+            out = Path(args[5])
+            out.mkdir(parents=True)
+            write_json(out / 'planning_input_manifest.json', {})
+            return out
+
+        run_root = self.root / 'cam_run'
+        run_root.mkdir()
+        with patch.object(perception_stage, 'register_manual_clouds', side_effect=fake_register), \
+                patch.object(perception_stage, 'calculate_fk', side_effect=lambda obs, d: (Path(d).mkdir(), Path(d))[1]), \
+                patch.object(perception_stage, 'convert', side_effect=lambda *a, **kw: Path(kw['output'])), \
+                patch.object(perception_stage, 'build_session', side_effect=fake_build_session), \
+                patch.object(perception_stage, 'read_robot_joints_rtde', return_value=dict(
+                    source='ur_rtde_read_only_capture',
+                    joint_names=['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
+                                 'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint'],
+                    joint_positions_deg=[-72.78, -111.37, -101.82, -30.36, 134.63, -144.64],
+                    joint_positions_rad=[-1.27025, -1.94377, -1.77709, -0.52988, 2.34974, -2.52444],
+                    robot_execution_allowed=False,
+                )) as rtde_mock:
+            session_dir, summary = perception_stage.run_perception_stage(
+                run_root,
+                source='camera',
+                robot_ip='192.168.1.102',
+                live_capturer=fake_live,
+                roi_selector=lambda colors, title: [4, 4, 42, 32],
+            )
+        rtde_mock.assert_called_once_with('192.168.1.102')
+        self.assertEqual(calls, [
+            ('mandibular_registration', 'mandibular_scan.ply'),
+            ('maxillary_registration', 'maxillary_scan.ply'),
+        ])
+        mand_meta = read_json(run_root / 'perception/mandibular_registration/capture/capture_metadata.json')
+        max_meta = read_json(run_root / 'perception/maxillary_registration/capture/capture_metadata.json')
+        self.assertEqual(mand_meta['acquisition_id'], max_meta['acquisition_id'])
+        self.assertEqual(summary['joint_source'], 'ur_rtde_read_only_capture')
+        self.assertTrue(session_dir.is_dir())
+
+    def test_cli_rejects_ambiguous_or_missing_entrypoint(self):
+        from pipeline.real_robot.__main__ import main
+
+        for bad_argv in ([], [str(self.session), '--source', 'camera'], [str(self.session), '--perception-only']):
+            with self.assertRaises(SystemExit) as ctx:
+                main(bad_argv)
+            self.assertEqual(ctx.exception.code, 2)

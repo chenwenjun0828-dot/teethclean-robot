@@ -1,0 +1,35 @@
+{
+  "data_source": "realsense",
+  "camera": {
+    "serial": null,
+    "width": 640,
+    "height": 480,
+    "fps": 30,
+    "warmup_frames": 30,
+    "timeout_ms": 5000
+  },
+  "min_depth_mm": 70.0,
+  "max_depth_mm": 300.0,
+  "mask_mode": "depth_roi",
+  "roi": null,
+  "capture_minimum_points": 200,
+  "capture_outlier_neighbors": 20,
+  "capture_outlier_std_ratio": 2.0,
+  "picker": "legacy",
+  "minimum_landmarks": 6,
+  "landmark_reject_mm": 2.0,
+  "scans": {
+    "mandibular": "assets/source_cad/teeth/mandibular_scan.ply",
+    "maxillary": "assets/source_cad/teeth/maxillary_scan.ply"
+  },
+  "calibration": {
+    "handeye_inventory": "assets/calibration/ur7e_d405/20261130/handeye_inventory.json",
+    "handeye_label": "30",
+    "handeye_frame": "color_optical",
+    "camera_extrinsics": "assets/calibration/ur7e_d405/20261130/camera_extrinsics.json"
+  },
+  "endpoint_trim_mm": {
+    "mandibular": 1.0,
+    "maxillary": 0.25
+  }
+}

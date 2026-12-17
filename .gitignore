@@ -6,6 +6,7 @@ __pycache__/
 
 # Generated simulation results and local archives
 outputs/
+control/employment/2026_*/
 *.zip
 *.zip.sha256
 

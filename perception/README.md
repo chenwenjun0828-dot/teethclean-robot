@@ -6,8 +6,10 @@ scene, ordered gingival topology, and optional tooth-instance labels.
 | Module | Responsibility |
 | --- | --- |
 | `infrastructure/` | Shared transforms, camera geometry, polylines and artifact IO |
+| `acquisition/` | RealSense D405 live preview, frame freeze, ROI cropping, offline recrop and SDK extrinsics |
 | `simulation/` | MuJoCo RGB-D snapshots and capture provenance |
-| `registration/` | Configuration, scan/camera registration, registered paths and evaluation |
+| `registration/` | Configuration, scan/camera registration (automatic, manual real-cloud 3-scale ICP, dual-jaw overlay), registered paths and evaluation |
+| `coordinate_conversion/` | UR7e nominal FK, eye-on-hand `color_optical` transform chain, bounded SVD rigidization and optical session assembly |
 | `gingival_extraction/` | Colored-scan gingival margin extraction |
 | `tooth_segmentation/` | Prediction verification and instance cleanup |
 | `regions/` | Ordered source datasets, region names and continuous regional geometry |
@@ -31,12 +33,13 @@ extraction, simulated acquisition, registration and region-export commands.
 
 ![Registration overlay from the same simulation](../docs/images/registration.png)
 
-Real D405 acquisition and calibration are maintained outside this repository.
-`perception.sessions` loads published optical perception results, including the 1130
-session, without connecting to a camera. Calibration assets under
-`assets/calibration/` and published sessions under `assets/perception/sessions/`
-remain required. The independent acquisition, fixed external-camera calibration
-and real-camera CLI have been retired.
+Real D405 eye-on-hand acquisition, manual 3-scale ICP registration, UR7e nominal FK and
+automatic `color_optical` session assembly are provided by `perception.acquisition`,
+`perception.registration.manual_real` and `perception.coordinate_conversion` (orchestrated
+by `pipeline.real_robot`). `perception.sessions` loads published optical packages without
+connecting to hardware. Fixed external-camera calibration (`eye-to-hand` / `T_base_camera_m`)
+remains retired and rejected. Calibration assets under `assets/calibration/` and published
+sessions under `assets/perception/sessions/` remain required.
 
 Generic point-cloud registration and `registration/evaluation.py` remain available.
 Saved captures can still be checked and registered in camera coordinates; the
