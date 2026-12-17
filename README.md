@@ -774,13 +774,120 @@ MuJoCo 凸包接触代理与原扫描表面不一致，出现力信号不能单�
 图：同一控制器在独立球-平面物理模型下闭环跟踪 1 N，末 1 s 平均约 0.999993 N，组件基准通过。
 这不替代上面的六轴机械臂牙面接触验收。
 
-## 6. 模块开发与回归验证
+## 6. 真机全流程（D405 感知配准 → 四档轨迹打包 → 工作站执行）
+
+真机链路统一由 `python -m pipeline.real_robot` 编排，串联 **D405 采集与双颌配准 → UR7e 标称 FK 与手眼 `color_optical` 坐标链 → 自动生成并校验 optical session → 0/1/2/3 mm 四档规划导出 → MoveIt / `ur_rtde` 双执行器打包**。规划参数由 [config/real_robot.json](config/real_robot.json) 管理，相机与手眼标定参数（默认 `20261130` 标签 `30`、`color_optical`）由 [config/real_robot_perception.json](config/real_robot_perception.json) 管理。详见 [真机全流程说明](pipeline/real_robot/README.md)。
+
+```text
+[本机：感知与配准（--source camera / capture / registrations）]
+  D405 冻结帧 + 同一时刻 UR7e 6 轴关节角
+  -> 同帧下颌 ROI + 6+ 同名点 + 三尺度 Tukey ICP -> 下颌 T_D_S
+  -> 同帧上颌 ROI + 6+ 同名点 + 三尺度 Tukey ICP -> 上颌 T_D_S
+  -> UR7e 标称 FK (T_B_E) × 手眼 (T_E_Co) × SDK 外参 (T_Co_D) × T_D_S
+  -> 有界 SVD 刚体正交化 + 双颌 12 区生成 + 自动组装并自检 session/
+       │
+       ▼  （也可直接传入已有 session 目录跳过感知阶段）
+[本机：四档规划与双执行器打包（pipeline.real_robot）]
+  0 / 1 / 2 / 3 mm 独立规划 -> 10 ms 五次样条导出 -> MoveIt + ur_rtde 双脚本离线 inspect -> 原子发布
+       │
+       ▼  （人工核对 delivery_manifest.json、回放轨迹并完成现场检查后拷贝到控机）
+[工作站：受保护执行]
+  inspect（离线验文件）-> check（只读验机器人）-> execute（键盘保护与停机确认）
+```
+
+### 6.1 使用 `--offline-self-collision` 生成可执行文件夹
+
+当前仓库保留了三项来源门禁（`simulation_only=true`、`robot_execution_allowed=false`、`camera_frame_status=published_optical_chain_live_tf_unverified`）。因此：
+- **不加 `--offline-self-collision`（默认 `full` 模式）**：会完整执行牙面避碰、TOPPRA 时序与动力学验证并保存 `planning/standoff_<0..3>mm/` 与 `ros_export/`，但最终打包阶段会被上述来源门禁阻断（`status=blocked`，不生成 `robot_package/`）。
+- **追加 `--offline-self-collision`**：走显式的机器人自碰撞检查模式，**会完整生成包含双执行器脚本和四档明文轨迹的执行文件夹 `offline_unverified/`**（位于终端打印的 `outputs/real_robot/<标签>_<时间>_<编号>/offline_unverified/`）。该模式跳过牙面环境避碰与动力学验证，且保留全部来源阻断记录，**仅供离线格式核对与经现场独立确认的试验使用，不等同于自动真机放行**。
+
+以下均在项目根目录 PowerShell 运行（沿用第 1 节的 `$py`）：
+
+```powershell
+# 起点 1：现场 D405 拍照 + 同帧双颌配准 + 生成执行文件夹
+# 拍摄时刻 UR7e 六轴关节角（机座/肩/肘/腕1/腕2/腕3）支持三选一：
+#   (A) 命令行提供示教器 6 个度制角度：
+& $py -m pipeline.real_robot --source camera `
+  --joint-positions-deg -72.78 -111.37 -101.82 -30.36 134.63 -144.64 `
+  --picker legacy --view --offline-self-collision
+
+#   (B) 省略角度参数：冻结画面后在终端提示下手工输入 6 个度制角度
+& $py -m pipeline.real_robot --source camera --picker legacy --view --offline-self-collision
+
+#   (C) 直连控机且本机已安装 ur_rtde：冻结画面瞬间只读抓取当前静止关节角（绝不发运动指令）
+& $py -m pipeline.real_robot --source camera --robot-ip 192.168.1.102 --picker legacy --view --offline-self-collision
+```
+
+其他常用起点与分段用法：
+
+```powershell
+# 起点 2：已有保存的 D405 原始采集目录，不插相机重新框选双颌 ROI + 配准并生成执行文件夹
+& $py -m pipeline.real_robot --source capture `
+  --capture "<原运行目录>/perception/mandibular_registration/capture" `
+  --joint-observation "<原运行目录>/perception/robot_joint_observation.json" `
+  --picker legacy --view --offline-self-collision
+
+# 起点 3：已有上下颌配准运行目录，无 GUI 直通坐标转换、建 session 并生成执行文件夹
+& $py -m pipeline.real_robot --source registrations `
+  --mandibular-run "<下颌配准目录>" --maxillary-run "<上颌配准目录>" `
+  --joint-observation "<robot_joint_observation.json>" --offline-self-collision
+
+# 起点 4：已有发布 optical session，直接生成四档执行文件夹
+$session = "assets/perception/sessions/20261130_162655"
+& $py -m pipeline.real_robot $session --offline-self-collision
+
+# 可选分段：先只做感知配准并产出 session/（可用 pose_angles 选角确认后再规划）
+& $py -m pipeline.real_robot --source camera `
+  --joint-positions-deg -72.78 -111.37 -101.82 -30.36 134.63 -144.64 `
+  --picker legacy --view --perception-only
+```
+
+现场交互要点（`--picker legacy` 为默认兼容顺序选点器）：
+1. 预览窗口按 **`S` / `Space`** 冻结同一帧（`Q` / `Esc` 取消），拖框选**下颌** ROI 按 `Enter` 确认。
+2. 先在相机点云按 **`Shift + 左键`** 选至少 6 个分散特征点（`Shift + 右键` 撤销，`Q` 完成），再对照弹出的 `1, 2, 3...` 编号参考图在口扫按相同顺序选点，`Q` 完成自动三尺度 ICP。
+3. 自动复用**同一冻结帧**弹出框选窗，完成**上颌** ROI 与配准（对颌用于场景建模与核查）；带 `--view` 时可检查上下颌与彩色点云叠加（`1/2/3` 切换图层，`R` 复位，`Q` 关闭后继续）。
+
+### 6.2 产物检查、仿真回放与工作站执行
+
+运行结束后终端会打印运行目录 `$run`（形如 `outputs/real_robot/<标签>_<时间>_<编号>`），其中：
+- `$run/session/`：自动组装并通过 `perception.sessions` 自检的 optical session；
+- `$run/planning/standoff_<0..3>mm/`：各档独立规划结果，可用 MuJoCo 逐档回放检查（`--view` 仅预览配准叠加，不会自动打开轨迹回放）：
+  ```powershell
+  & $py -m planning.visualization.view --plan "$run/planning/standoff_1mm" --speed 1
+  & $py -m planning.visualization.sweep_preview --plan "$run/planning/standoff_1mm"
+  ```
+- `$run/offline_unverified/`：自包含的可移植执行文件夹，包含四档明文轨迹 `standoff_0mm/trajectory.json` ~ `standoff_3mm/trajectory.json`、`delivery_manifest.json`、`README.md`，以及两份零源码依赖的单文件执行脚本：
+  - `ur7e_ur_rtde_trajectory_executor.py`：无 ROS 的 `ur_rtde` 直连执行器（Windows / Linux，需 Python 3 + NumPy + `ur_rtde`）；
+  - `ur7e_saved_trajectory_executor.py`：ROS 1 + MoveIt 执行器（Linux 工作站）。
+
+在控机核对 `delivery_manifest.json` 的批次与 SHA256 后，按 `inspect -> check -> execute` 三段式运行（推荐默认加 `--keyboard --no-auto-start`，按 `S` 启动、空格软件急停，不能代替实体急停）：
+
+```powershell
+# Windows / Linux 直连控机（ur_rtde，无 ROS；125 Hz 机型可加 --rtde-frequency-hz 125 --control-dt-s 0.008）
+$file = "standoff_1mm/trajectory.json"
+$ip = "192.168.1.102"
+python ur7e_ur_rtde_trajectory_executor.py inspect --trajectory $file
+python ur7e_ur_rtde_trajectory_executor.py check --trajectory $file --robot-ip $ip --out ..\check_rtde_001
+python ur7e_ur_rtde_trajectory_executor.py execute --trajectory $file --robot-ip $ip --keyboard --no-auto-start --out ..\run_rtde_001
+```
+
+```bash
+# Linux 工作站（ROS 1 + MoveIt）
+file=standoff_1mm/trajectory.json
+python3 ur7e_saved_trajectory_executor.py inspect --trajectory "$file"
+python3 ur7e_saved_trajectory_executor.py check --trajectory "$file" --out ../check_001
+python3 ur7e_saved_trajectory_executor.py execute --trajectory "$file" --keyboard --no-auto-start --out ../run_001
+```
+
+## 7. 模块开发与回归验证
 
 | 模块 | 接口/入口 | 开发位置 |
 | --- | --- | --- |
+| 真实 D405 采集 | `RealSenseCamera`、`capture_live_frame`、`save_real_capture`、`camera_extrinsics` | `perception/acquisition/` |
 | 仿真采集 | `capture_rgbd`、`save_capture` | `perception/simulation/camera.py`、`infrastructure/camera_geometry.py` |
 | 牙龈线提取 | `extract_gingival_line`、提取 CLI | `perception/gingival_extraction/` |
-| 配准 | `register_capture`、`register_clouds_automatic` | `perception/registration/` |
+| 配准 | `register_capture`、`register_clouds_automatic`、`register_manual_clouds` | `perception/registration/` |
+| 坐标链与 Session | `ur7e_fk`、`convert_points`、`export_regions`、`session_builder` | `perception/coordinate_conversion/`、`perception/sessions/` |
 | 分割 | 预测校验 CLI、`load_prediction`、`clean_instances` | `perception/tooth_segmentation/` |
 | 区域几何 | `prepare_regions`、`PreparedRegion.save/load` | `perception/regions/` |
 | 姿态/IK | `planning.pipeline.run(PreparedRegion, ...)` | `planning/pose_search/regional.py`、`pose_search/` |
@@ -788,14 +895,16 @@ MuJoCo 凸包接触代理与原扫描表面不一致，出现力信号不能单�
 | 可视化 | `planning.visualization.pose_angles`、`planning.visualization.view`、`planning.visualization.sweep_preview` | `planning/visualization/` |
 | 位置控制 | `load_verified`、`execute`、`GingivalTCPController` | `control/position/` |
 | 恒力 | `control.force`、组件 benchmark | `control/force/` |
-| 全流程组织 | `pipeline.run`、阶段报告 | `pipeline/run.py`、`pipeline/tracking.py` |
+| 硬件导出与执行器 | `ros_export`、`standalone_pack`、`moveit_runtime`、`ur_rtde_runtime` | `control/hardware/` |
+| 全流程组织 | `pipeline.run`、`pipeline.real_robot` | `pipeline/run.py`、`pipeline/real_robot/` |
 
 planning API 只接受 `PreparedRegion` 或其保存路径；拟合、裁剪和牙位归属属于 perception。
 模块通过产物、单位与指纹交接，修改算法后先验证本模块，再运行下游。
-真实 D405 的采集与标定由外部工程完成，本仓库通过 `perception.sessions` 读取已发布的 optical 感知结果。
-独立采集和固定外置相机标定分支已退役，`assets/calibration/` 与 `assets/perception/sessions/` 继续保留。
-ROS 1 离线导出、只读核对和受保护位置回放代码见
-[硬件模块](control/hardware/README.md)。上述控制命令仅执行 MuJoCo，当前 session 禁止真机执行；真机恒力接口尚未实现。
+真实 D405 眼在手上（`eye-on-hand`）采集、双颌配准、UR7e 标称 FK 与 optical session 组装已融合至
+`perception/acquisition/`、`perception/coordinate_conversion/` 与 `pipeline/real_robot/`；
+已退役的固定外置相机标定（`eye-to-hand`）保持拒绝，`assets/calibration/` 与 `assets/perception/sessions/` 继续保留。
+ROS 1 / `ur_rtde` 离线导出、只读核对和受保护位置回放代码见
+[硬件模块](control/hardware/README.md)。真机恒力接口尚未实现，0 mm 档仍为纯位置几何目标。
 
 ```powershell
 & $py -m unittest discover -s tests -t . -p 'test_*.py' -q
@@ -814,7 +923,7 @@ ROS 1 离线导出、只读核对和受保护位置回放代码见
 | 轨迹加载报来源/牙颌变化 | 按当前场景重做感知与规划 |
 | 力控返回 2 | 查停止原因及独立验收字段，不能只看平均力 |
 
-## 7. GitHub 发布准备与当前验收
+## 8. GitHub 发布准备与当前验收
 
 提交代码、配置、依赖文件，以及运行必需的 `assets/simulation/`、彩色扫描、`assets/perception/` 和 `assets/regional_paths/`。
 保留机器人资产附带的许可证。`.gitignore` 已排除环境、`outputs/`、缓存和本地 `.env`；
