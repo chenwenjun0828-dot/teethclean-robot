@@ -1,0 +1,35 @@
+{
+  "robot_model_reported": "UR7e",
+  "source": "user transcribed teach pendant joint positions",
+  "joint_names": [
+    "shoulder_pan_joint",
+    "shoulder_lift_joint",
+    "elbow_joint",
+    "wrist_1_joint",
+    "wrist_2_joint",
+    "wrist_3_joint"
+  ],
+  "joint_positions_deg": [
+    99.97,
+    -66.5,
+    103.22,
+    -134.19,
+    306.6,
+    -164.39
+  ],
+  "input_unit_status": "degrees supplied by user for the 2026-12-17 mandibular freeze",
+  "measurement_timestamp": null,
+  "capture_host_received_at_utc": "2026-12-17T15:15:48.074539+00:00",
+  "capture_time_alignment": "user supplied after registration; valid for capture only if robot remained stationary",
+  "camera_serial": "335122273144",
+  "registration_run": "outputs/perception/real/20261217_231538_181198",
+  "jaw": "mandibular",
+  "handeye_source": "config/ur7e_realsense_handeyecalibration_eye_on_hand_1217.yaml",
+  "target_parent_frame": "base_link",
+  "target_child_frame": "wrist_3_link",
+  "robot_execution_allowed": false,
+  "path_base": "manifest",
+  "fk_report": "fk_report.json",
+  "camera_intrinsics_extrinsics_report": "../../../calibration/ur7e_d405/20261217/camera_extrinsics.json",
+  "forward_kinematics_status": "computed_nominal_factory_correction_not_applied"
+}
