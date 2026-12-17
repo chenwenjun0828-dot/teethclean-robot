@@ -1,0 +1,18 @@
+parameters:
+  eye_on_hand: true
+  freehand_robot_movement: false
+  move_group: manipulator
+  move_group_namespace: /
+  namespace: /ur7e_realsense_handeyecalibration_eye_on_hand/
+  robot_base_frame: base_link
+  robot_effector_frame: wrist_3_link
+  tracking_base_frame: camera_color_frame
+  tracking_marker_frame: aruco_marker_frame
+transformation:
+  qw: 0.6991379839456878
+  qx: 0.0044328187593124365
+  qy: 0.002985507230854001
+  qz: 0.714966793822469
+  x: 0.07102795075208644
+  y: -0.009051942427646025
+  z: 0.01709040772949741

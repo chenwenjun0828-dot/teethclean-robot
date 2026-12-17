@@ -3,7 +3,8 @@
 from pathlib import Path
 
 from control.hardware.trajectory_contract import read_json, sha256
-from perception.sessions import (load_session_region, load_session_robot_observation,
+from perception.sessions import (load_session_published_jaws, load_session_region,
+                                 load_session_robot_observation,
                                  load_session_scan_transform_chain)
 from pipeline.parameters import parse_parameters
 from planning.__main__ import build_argparser
@@ -28,11 +29,19 @@ def load_settings(path):
     return {name: getattr(args, name) for name in sorted(fields)}
 
 
-def check_session(session, settings):
+def check_session(session, settings, *, offline=False):
     manifest = session / 'planning_input_manifest.json'
     digest = sha256(manifest)
     load_session_robot_observation(session)
-    for jaw in ('mandibular', 'maxillary'):
+    published_jaws = load_session_published_jaws(session)
+    if settings['jaw'] not in published_jaws:
+        raise ValueError(f"Session does not publish requested jaw: {settings['jaw']}")
+    if not offline and set(published_jaws) != {'mandibular', 'maxillary'}:
+        raise ValueError(
+            'Full mode requires both mandibular and maxillary poses in the session; '
+            'use --offline-self-collision for single-jaw sessions'
+        )
+    for jaw in published_jaws:
         load_session_scan_transform_chain(session, jaw)
     load_session_region(session, settings['jaw'], settings['region'])
     return digest

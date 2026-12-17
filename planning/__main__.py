@@ -213,6 +213,11 @@ def main(argv=None):
                 args.perception_session, args.jaw, args.region,
                 jaw_settings=jaw_settings, robot_mount_position_m=mount,
                 camera_frame=args.session_camera_frame)
+            if cfg.check_mode == 'full' and not session_info.get('opposing_jaw_measured', False):
+                raise ValueError(
+                    'Full dental collision checking requires both mandibular and maxillary poses in '
+                    'the session; use --check-mode self_collision or geometry_only for single-jaw sessions'
+                )
             prepared = session_region.with_world_base(world_base)
             session_scene = (model, data)
             world = prepared.world_from_scan

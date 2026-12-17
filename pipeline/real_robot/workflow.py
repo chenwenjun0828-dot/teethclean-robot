@@ -71,7 +71,7 @@ def _plan_and_package(root, path, report, session, *, offline, config):
     report["session"] = str(session)
     write_json(path, report)
     settings = report["parameters"] = load_settings(config)
-    digest = report["manifest_sha256"] = check_session(session, settings)
+    digest = report["manifest_sha256"] = check_session(session, settings, offline=offline)
     report["status"] = "planning"
     for mm in settings["standoffs_mm"]:
         name = f"standoff_{mm}mm"

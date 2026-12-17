@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "module": "perception",
+  "jaw": "mandibular",
+  "path_base": "manifest",
+  "region": "outer_front",
+  "units": {
+    "position": "m",
+    "source": "mm"
+  },
+  "inputs": {
+    "jaw": "mandibular",
+    "scan": "../../../../../../source_cad/teeth/mandibular_scan.ply",
+    "topology": "../../../../../mandibular/gingival_line_segments.obj",
+    "prediction": "../../../../../tooth_segmentation/crosstooth_mandibular"
+  },
+  "world_from_scan_m": [
+    [
+      -0.16807447779513668,
+      0.5854093043547789,
+      -0.7931247797722286,
+      0.47281674471060475
+    ],
+    [
+      -0.9857575710208237,
+      -0.1044978285049403,
+      0.13176575811977198,
+      -0.5381132550130977
+    ],
+    [
+      -0.005742916420980987,
+      0.8039752174119585,
+      0.5946350718704505,
+      0.1395673803374836
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "files": {
+    "geometry.json": "0e41445f3b26fe2b957301e5464ba61cd3efc414263c2824e1f59e40d90a7ea7",
+    "geometry.npz": "12fa8f54045891d4a3cba5577851794e4a0272f5cd485be2ae0786f405266d9d",
+    "tooth_planes.json": "3bfe819c8635d4d108d3fcab9378ac8ea51bfd2dbdea1d97719d9cde3725e5fd",
+    "tooth_lookup.npz": "0b6b88f682448c88724379c48e01a1d68259f57674d3fced77cc528d3666be9e",
+    "region_mesh.npz": "e615392b9344b43d00a287615c09a6ba00ff566163e25af116280cff898f3b1f",
+    "continuous_gingival_line.json": "426c868092c6fb204136838239b08fd58f643c16e1a81f745c0234a60f9ba6f6",
+    "continuous_gingival_line.npz": "e0b589ce4bc199c9a9d214a1746dc981e718f463cd5b66b6e12a6873f27e86cb"
+  },
+  "artifact_paths": {
+    "region_mesh.npz": "../../shared/region_mesh.npz"
+  }
+}

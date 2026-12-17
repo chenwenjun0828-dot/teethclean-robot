@@ -383,6 +383,67 @@ class RecalibratedSessionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'source fingerprint changed'):
                 load_session_scan_transform_chain(RECALIBRATED_SESSION, 'maxillary')
 
+    def test_single_jaw_session_builds_for_self_collision_and_rejects_full(self):
+        import shutil
+        from perception.sessions import load_session_published_jaws
+        from planning import __main__ as planning_cli
+
+        with tempfile.TemporaryDirectory(prefix='single_jaw_session_') as tmp:
+            # Preserve relative path depth under assets/perception/sessions/ by staging a copy
+            # with explicit absolute calibration/asset links inside the temporary copy.
+            src = RECALIBRATED_SESSION.resolve()
+            dst = Path(tmp) / 'single_jaw'
+            shutil.copytree(src, dst, ignore=shutil.ignore_patterns('maxillary'))
+            manifest_path = dst / 'planning_input_manifest.json'
+            manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+            manifest['jaws'].pop('maxillary', None)
+            manifest['jaws_published'] = ['mandibular']
+            for entry in manifest['calibration_sources'].values():
+                p = (src / entry['path']).resolve()
+                if not (dst / entry['path']).exists():
+                    entry['path'] = str(p)
+            manifest_path.write_text(json.dumps(manifest, indent=2), encoding='utf-8')
+            for region_file in (dst / 'mandibular/regions').rglob('perception_region.json'):
+                rec = json.loads(region_file.read_text(encoding='utf-8'))
+                src_region = src / region_file.relative_to(dst)
+                for key in ('scan', 'topology', 'prediction'):
+                    rec['inputs'][key] = str((src_region.parent / rec['inputs'][key]).resolve())
+                region_file.write_text(json.dumps(rec, indent=2), encoding='utf-8')
+                geom_file = region_file.parent / 'geometry.json'
+                geom = json.loads(geom_file.read_text(encoding='utf-8'))
+                for item in geom.get('inputs', {}).values():
+                    item['path'] = str((src_region.parent / item['path']).resolve())
+                if geom.get('source_metadata', {}).get('dataset_dir'):
+                    geom['source_metadata']['dataset_dir'] = str(
+                        (src_region.parent / geom['source_metadata']['dataset_dir']).resolve())
+                geom_file.write_text(json.dumps(geom, indent=2), encoding='utf-8')
+                rec['files']['geometry.json'] = fingerprint(geom_file)['sha256']
+                region_file.write_text(json.dumps(rec, indent=2), encoding='utf-8')
+                reg_name = region_file.parent.name
+                manifest['jaws']['mandibular']['regions'][reg_name]['files']['prepared_region']['sha256'] = (
+                    fingerprint(region_file)['sha256'])
+            manifest_path.write_text(json.dumps(manifest, indent=2), encoding='utf-8')
+
+            self.assertEqual(load_session_published_jaws(dst), ('mandibular',))
+            _, _, _, _, poses, info = build_session_simulation(dst, 'mandibular', 'outer_front')
+            self.assertEqual(list(poses), ['mandibular'])
+            self.assertEqual(info['published_jaws'], ['mandibular'])
+            self.assertFalse(info['opposing_jaw_measured'])
+            rebuilt = rebuild_session_simulation(json.loads(json.dumps(info, default=lambda x: x.tolist() if hasattr(x, 'tolist') else str(x))))
+            self.assertFalse(rebuilt[-1]['opposing_jaw_measured'])
+
+            with self.assertRaisesRegex(ValueError, 'does not publish requested jaw'):
+                build_session_simulation(dst, 'maxillary', 'outer_front')
+
+            # Full collision mode must reject a single-jaw session explicitly.
+            code = planning_cli.main([
+                '--perception-session', str(dst), '--out', str(Path(tmp) / 'plan_full'),
+                '--jaw', 'mandibular', '--region', 'outer_front',
+                '--planning-mode', 'simple', '--pose-angles-deg', '6.37', '13.26', '-0.4',
+                '--standoff-mm', '1', '--check-mode', 'full', '--headless',
+            ])
+            self.assertEqual(code, 1)
+
 
 if __name__ == '__main__':
     unittest.main()

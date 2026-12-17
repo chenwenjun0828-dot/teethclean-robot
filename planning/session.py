@@ -9,6 +9,7 @@ import numpy as np
 from perception.sessions import (
     OPTICAL_CAMERA_FRAME_VERSION,
     DEFAULT_SESSION_CAMERA_FRAME,
+    load_session_published_jaws,
     load_session_region,
     load_session_robot_observation,
     load_session_scan_transform_chain,
@@ -43,11 +44,12 @@ def _set_capture_joint_positions(model, data, joint_positions_rad):
 
 
 def _session_record(session_region, world_from_controller_base, world_tooth_transforms,
-                    observation, scan_chains):
+                    observation, scan_chains, published_jaws):
     root = session_region.root
     manifest = root / 'planning_input_manifest.json'
     if not manifest.is_file():
         raise FileNotFoundError(manifest)
+    published_jaws = tuple(published_jaws)
     return {
         'source': 'wyh_session',
         'session_id': root.name,
@@ -55,6 +57,8 @@ def _session_record(session_region, world_from_controller_base, world_tooth_tran
         'manifest_file': fingerprint(manifest),
         'jaw': session_region.jaw,
         'region': session_region.region,
+        'published_jaws': list(published_jaws),
+        'opposing_jaw_measured': set(published_jaws) == {'mandibular', 'maxillary'},
         'coordinate_frame': 'controller_base',
         'position_unit': 'm',
         'frame_adapter_version': FRAME_ADAPTER_VERSION,
@@ -68,23 +72,23 @@ def _session_record(session_region, world_from_controller_base, world_tooth_tran
         'robot_joint_pose_source': observation.metadata.get('source'),
         'jaw_scan_transforms_controller_base_m': {
             jaw: scan_chains[jaw]['effective_controller_base_from_scan']
-            for jaw in ('mandibular', 'maxillary')
+            for jaw in published_jaws
         },
         'jaw_scan_transforms_published_controller_base_m': {
             jaw: scan_chains[jaw]['published_controller_base_from_scan']
-            for jaw in ('mandibular', 'maxillary')
+            for jaw in published_jaws
         },
         'jaw_scan_transform_chain_m': {
             jaw: scan_chains[jaw]['computed_controller_base_from_scan']
-            for jaw in ('mandibular', 'maxillary')
+            for jaw in published_jaws
         },
         'jaw_effective_transform_chain_m': {
             jaw: scan_chains[jaw]['effective_matrices']
-            for jaw in ('mandibular', 'maxillary')
+            for jaw in published_jaws
         },
         'jaw_published_transform_chain_m': {
             jaw: scan_chains[jaw]['matrices']
-            for jaw in ('mandibular', 'maxillary')
+            for jaw in published_jaws
         },
         'source_files': {
             **session_region.metadata['source_files'],
@@ -100,17 +104,22 @@ def _session_record(session_region, world_from_controller_base, world_tooth_tran
 def build_session_simulation(session_root, jaw='mandibular', region='outer_front',
                              *, jaw_settings=None, robot_mount_position_m=None,
                              camera_frame=DEFAULT_SESSION_CAMERA_FRAME):
-    """Load a session region and place both effective jaw poses in MuJoCo.
+    """Load a session region and place published effective jaw poses in MuJoCo.
 
     The session publishes scan-to-controller_base poses.  MuJoCo ``ur_base``
     follows the ROS ``base_link`` axes, so controller_base is attached with a
     fixed Rz(pi) adapter before applying the scan poses.  The robot is placed
     at the capture-time joint observation for scene inspection and planning.
+    Single-jaw sessions place only their published jaw and mark
+    ``opposing_jaw_measured=False``.
     """
     observation = load_session_robot_observation(session_root)
+    published_jaws = load_session_published_jaws(session_root)
+    if jaw not in published_jaws:
+        raise ValueError(f'Session does not publish requested jaw: {jaw}')
     scan_chains = {
         name: load_session_scan_transform_chain(session_root, name, camera_frame=camera_frame)
-        for name in ('mandibular', 'maxillary')
+        for name in published_jaws
     }
     session_region = load_session_region(session_root, jaw, region, camera_frame=camera_frame)
     model, data = create_simulation(
@@ -124,14 +133,14 @@ def build_session_simulation(session_root, jaw='mandibular', region='outer_front
     world_tooth_transforms = {
         name: validate_transform(world_from_controller_base @
                                  scan_chains[name]['effective_controller_base_from_scan'])
-        for name in ('mandibular', 'maxillary')
+        for name in published_jaws
     }
     apply_dental_transforms(model, data, world_tooth_transforms)
     mujoco.mj_forward(model, data)
     return (session_region, model, data, world_from_controller_base,
             world_tooth_transforms, _session_record(
                 session_region, world_from_controller_base, world_tooth_transforms,
-                observation, scan_chains))
+                observation, scan_chains, published_jaws))
 
 
 def rebuild_session_simulation(session_info, *, jaw_settings=None,
@@ -180,4 +189,10 @@ def rebuild_session_simulation(session_info, *, jaw_settings=None,
         raise ValueError('Session source fingerprints changed since planning')
     if session_info.get('camera_frame_status') != rebuilt_info['camera_frame_status']:
         raise ValueError('Session camera frame status changed since planning')
+    if (session_info.get('published_jaws') is not None
+            and list(session_info['published_jaws']) != rebuilt_info['published_jaws']):
+        raise ValueError('Session published jaws changed since planning')
+    if (session_info.get('opposing_jaw_measured') is not None
+            and session_info['opposing_jaw_measured'] != rebuilt_info['opposing_jaw_measured']):
+        raise ValueError('Session opposing jaw status changed since planning')
     return result

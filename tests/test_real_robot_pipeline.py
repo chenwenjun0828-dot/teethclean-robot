@@ -120,6 +120,17 @@ class RealRobotTests(unittest.TestCase):
         manifest = read_json(root / 'offline_unverified/delivery_manifest.json')
         self.assertFalse(manifest['dynamics_verified'])
         self.assertTrue(all(t['execution_blockers'] for t in manifest['trajectories']))
+        readme = (root / 'offline_unverified/README.md').read_text(encoding='utf-8')
+        for snippet in (
+            'ur7e_saved_trajectory_executor.py inspect',
+            'ur7e_saved_trajectory_executor.py check',
+            'ur7e_saved_trajectory_executor.py execute',
+            'ur7e_ur_rtde_trajectory_executor.py inspect',
+            'ur7e_ur_rtde_trajectory_executor.py check',
+            'ur7e_ur_rtde_trajectory_executor.py execute',
+            '--speed-factor 2',
+        ):
+            self.assertIn(snippet, readme)
         self.check.side_effect = FileNotFoundError('missing optical metadata')
         other, failure = self.batch()
         self.assertNotEqual(root, other)
@@ -411,3 +422,15 @@ class RealRobotFullPerceptionTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as ctx:
                 main(bad_argv)
             self.assertEqual(ctx.exception.code, 2)
+
+    def test_single_jaw_session_rejected_in_full_and_allowed_in_offline(self):
+        settings = sources.load_settings(workflow.CONFIG)
+        with patch.object(sources, 'load_session_robot_observation'), \
+                patch.object(sources, 'load_session_published_jaws', return_value=('mandibular',)), \
+                patch.object(sources, 'load_session_scan_transform_chain') as chain_mock, \
+                patch.object(sources, 'load_session_region'):
+            with self.assertRaisesRegex(ValueError, 'Full mode requires both'):
+                sources.check_session(self.session, settings, offline=False)
+            digest = sources.check_session(self.session, settings, offline=True)
+            self.assertEqual(digest, sha256(self.manifest))
+            chain_mock.assert_called_once_with(self.session, 'mandibular')

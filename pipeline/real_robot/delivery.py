@@ -111,60 +111,86 @@ def package_one(root, folder, report, row, offline):
 
 
 def write_instructions(folder, offline):
-    scope = ('仅供离线核对。只验证了机器人自碰撞，未验证牙面避碰或动力学。禁止上机执行。'
-             if offline else
-             '离线打包通过。现场仍须核对设备、工具、标定、配准、起点和授权。')
-    steps = '' if offline else """
+    scope = (
+        '> **注意（`offline_unverified`）**：本包仅验证了机器人自碰撞、几何限速与 10 ms 插值，'
+        '未验证牙面/对颌避碰与动力学，且保留来源限制（`hardware_execution_ready=false`）。'
+        '如需现场试验，必须先由负责人独立核对设备、工具、标定、配准、起点与安全距离，建议先从 `standoff_3mm` 空跑并全程准备实体急停。'
+        if offline else
+        '离线打包通过。现场仍须核对设备、工具、标定、配准、起点和授权。'
+    )
+    retiming_note = (
+        """
+### 倍速运行（仅 `offline_unverified` 支持 `--speed-factor`）
+
+本包生成的两个脚本默认 `ALLOW_RETIMING=True`。减速（如 `--speed-factor 0.5`）可直接附加；**加速（如 `--speed-factor 2`）必须同时显式传入六轴速度/加速度上限**以通过连续五次样条 Bernstein 包络审计（原规划保守上限为速度 `0.3 rad/s`、加速度 `0.8 rad/s²`）：
+
+```powershell
+# 示例：ur_rtde 按 2 倍速离线审计与执行（MoveIt 脚本参数相同）
+$file = "standoff_3mm/trajectory.json"
+$ip = "192.168.1.102"
+python ur7e_ur_rtde_trajectory_executor.py inspect --trajectory $file --speed-factor 2 `
+  --joint-velocity-limits 0.3 0.3 0.3 0.3 0.3 0.3 --joint-acceleration-limits 0.8 0.8 0.8 0.8 0.8 0.8
+python ur7e_ur_rtde_trajectory_executor.py check --trajectory $file --robot-ip $ip --speed-factor 2 `
+  --joint-velocity-limits 0.3 0.3 0.3 0.3 0.3 0.3 --joint-acceleration-limits 0.8 0.8 0.8 0.8 0.8 0.8
+python ur7e_ur_rtde_trajectory_executor.py execute --trajectory $file --robot-ip $ip --speed-factor 2 `
+  --joint-velocity-limits 0.3 0.3 0.3 0.3 0.3 0.3 --joint-acceleration-limits 0.8 0.8 0.8 0.8 0.8 0.8 `
+  --keyboard --no-auto-start
+```
+"""
+        if offline else ''
+    )
+    steps = f"""
 ### 方式 A：ROS 1 + MoveIt（Linux 工作站）
 
-先执行只读检查。仅当现场授权有效、状态为 `read_only_checked` 且首点已停稳时，才可单独启动本档。
-以下命令禁用自动就位。按 S 启动，空格请求软件停止，不能代替实体急停。
+需要 Python 3、NumPy、ROS 1、UR 驱动与 MoveIt（`inspect` 无需 ROS）。
+严格按 `inspect -> check -> execute` 顺序操作：先只读 `check` 确认 `read_only_checked` 且首点已停稳；以下命令默认禁用自动就位（`--no-auto-start`），按 **`S`** 启动，按 **`Space`** 请求软件停止（不能代替实体急停）。`--out` 可省略，省略或目录已存在时会自动新建不重复目录（如 `run_001_1` 或 `execute_<时间戳>`）。
 
 ```bash
+file=standoff_1mm/trajectory.json
+
+# 1. 离线检查文件结构与起止静止（不连机）
+python3 ur7e_saved_trajectory_executor.py inspect --trajectory "$file"
+
+# 2. 只读检查机器人状态与首点误差（不发指令）
 python3 ur7e_saved_trajectory_executor.py check --trajectory "$file" --out ../check_001
-```
 
-现场核准后另行启动。`--out` 可省略，省略或目录已存在时会自动新建不重复目录（如 `run_001_1` 或 `execute_<时间戳>`）。
-
-```bash
+# 3. 现场核准后受保护执行（键盘 S 启动，空格停机；需自动就位时可去掉 --no-auto-start）
 python3 ur7e_saved_trajectory_executor.py execute --trajectory "$file" --keyboard --no-auto-start --out ../run_001
 ```
 
 ### 方式 B：ur_rtde 直连（Windows / Linux，不依赖 ROS）
 
 需要 Python 3、NumPy 和 `ur_rtde`（`inspect` 不需要 `ur_rtde`）。与方式 A 保持相同检查与启停逻辑：
-先用只读 `check`（仅连 `RTDEReceiveInterface`），确认 `read_only_checked` 且首点已停稳后再单独启动。
-按 S 启动，空格请求软件停止，不能代替实体急停。
+先用只读 `check`（仅连 `RTDEReceiveInterface`，绝不实例化控制接口），确认 `read_only_checked` 且首点已停稳后再单独启动。
+UR e-Series 默认 500 Hz（`0.002 s`）；如控机为 125 Hz，请追加 `--rtde-frequency-hz 125 --control-dt-s 0.008`。
+按 **`S`** 启动，按 **`Space`** 请求软件停止（不能代替实体急停）。`--out` 可省略，省略或目录已存在时会自动新建不重复目录。
 
 ```powershell
 $file = "standoff_1mm/trajectory.json"
 $ip = "192.168.1.102"
+
+# 1. 离线检查文件结构与起止静止（不连机、无需 ur_rtde）
+python ur7e_ur_rtde_trajectory_executor.py inspect --trajectory $file
+
+# 2. 只读检查机器人连接、安全模式与首点误差（绝不发指令）
 python ur7e_ur_rtde_trajectory_executor.py check --trajectory $file --robot-ip $ip --out ../check_rtde_001
-```
 
-现场核准后另行启动。`--out` 可省略，省略或目录已存在时会自动新建不重复目录（如 `run_001_1` 或 `execute_<时间戳>`）。
-
-```powershell
+# 3. 现场核准后受保护执行（键盘 S 启动，空格停机；需自动就位时可去掉 --no-auto-start）
 python ur7e_ur_rtde_trajectory_executor.py execute --trajectory $file --robot-ip $ip --keyboard --no-auto-start --out ../run_rtde_001
 ```
-"""
+{retiming_note}"""
     (folder / 'README.md').write_text(f"""# UR7e 四档轨迹
 
 {scope}
 
-四档独立选择，不能串联。0 mm 是几何目标，未实现恒力控制。
-本目录同时提供两种独立执行器，共用同一组四档 `trajectory.json`：
-- `ur7e_saved_trajectory_executor.py`：ROS 1 + MoveIt 执行器
-- `ur7e_ur_rtde_trajectory_executor.py`：无 ROS 的 `ur_rtde` 执行器（支持 Windows / Linux）
+## 目录内容与基本约定
 
-从本目录运行，离线检查仅需 Python 3 和 NumPy。修改文件名中的数字可选 0、1、2、3 mm。
-请按 delivery_manifest.json 检查批次和 SHA256，通用脚本不会自行验证来源。
-
-```bash
-file=standoff_1mm/trajectory.json
-python3 ur7e_saved_trajectory_executor.py inspect --trajectory "$file"
-python3 ur7e_ur_rtde_trajectory_executor.py inspect --trajectory "$file"
-```
+- 四档独立选择（`standoff_0mm` ~ `standoff_3mm`），不能串联；修改路径中的数字即可切换档位。
+- `0 mm` 为纯位置几何目标，未实现恒力控制。
+- 本目录同时提供两种零源码依赖的独立执行器，共用同一组四档 `trajectory.json`：
+  - `ur7e_saved_trajectory_executor.py`：ROS 1 + MoveIt 执行器（Linux）
+  - `ur7e_ur_rtde_trajectory_executor.py`：无 ROS 的 `ur_rtde` 执行器（Windows / Linux）
+- 从本目录运行；请先按 `delivery_manifest.json` 核对批次与 SHA256，通用脚本不会自行验证原始配准来源。
 {steps}""", encoding='utf-8')
 
 
