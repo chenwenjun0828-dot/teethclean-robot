@@ -82,7 +82,13 @@ $py = ".\.venv\Scripts\python.exe"
 ```powershell
 $session = "assets/perception/sessions/20261130_162655"
 & $py -m pipeline.real_robot $session
+
+# 如需在流程开始前先按新标定的法兰 TCP 偏移（mm）更新仿真模型（适用于全部 4 种方式及 --perception-only）：
+& $py -m pipeline.real_robot "assets/perception/sessions/20261217_231538" `
+  --tcp-mm -7.53 -0.94 229.35 --offline-self-collision
 ```
+
+> **TCP 偏移输入说明（`--tcp-mm X Y Z`）**：单位为 **mm**，坐标系为 **UR7e 法兰坐标系**（对应 MuJoCo `attachment_site` / 示教器 TCP 法兰基准，`Z > 0`）。传入后流程会在基础输入校验通过后自动调用 `assets.tools.fit_tool_tcp.run_fit(..., apply=True)`，输出 `<run>/tcp_fit/report.json` 与 `comparison.png`，并原子更新 `assets/simulation/robot/ur7e_with_tool.xml` 与 `assets/manifest.json`（与当前值相同时为无变化操作）。省略 `--tcp-mm` 时沿用当前仿真模型，不修改资产。位置几何适配不等同于 TCP 姿态标定或硬件验收。
 
 > 更换 D405 相机或需要重读出厂外参时，可独立运行：
 > `& $py -m perception.acquisition.camera_extrinsics --out outputs/perception/d405_extrinsics_new`
@@ -101,7 +107,13 @@ $session = "assets/perception/sessions/20261130_162655"
 ## 全流程阶段与输出目录结构
 
 ```text
-[阶段 0：感知与配准（--source camera / capture / registrations）]
+[阶段 0：可选标定 TCP 仿真适配（传入 --tcp-mm X Y Z 时执行，先完成输入/配置校验）]
+  复用 assets.tools.fit_tool_tcp.run_fit(..., apply=True)
+  -> 校验当前工具网格与安装面 Z=0 -> 等比缩放 + 安装面内平移 -> 校验候选模型
+  -> 输出 <run>/tcp_fit/report.json 与 comparison.png，原子更新 ur7e_with_tool.xml 与 assets/manifest.json
+       │
+       ▼
+[阶段 0.5：感知与配准（--source camera / capture / registrations）]
   D405 冻结帧 (+ 拍摄时刻 UR7e 6 轴关节角)
   -> 同帧下颌 ROI + 6+ 同名点 + 三尺度 Tukey ICP -> 下颌 T_D_S
   -> 同帧上颌 ROI + 6+ 同名点 + 三尺度 Tukey ICP -> 上颌 T_D_S
@@ -124,6 +136,7 @@ $session = "assets/perception/sessions/20261130_162655"
 
 ```text
 outputs/real_robot/<标签>_<时间>_<编号>/
+├── tcp_fit/                                 传入 --tcp-mm 时生成：report.json 与 comparison.png
 ├── perception/                              通过 --source 运行时生成
 │   ├── mandibular_registration/             下颌 capture、同名点、三尺度 ICP、叠加图与 T_camera_scan_m
 │   ├── maxillary_registration/              上颌 capture（同帧）、同名点、三尺度 ICP、叠加图与 T_camera_scan_m

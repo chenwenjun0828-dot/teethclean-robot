@@ -59,7 +59,7 @@
     <mesh file="wrist3.obj"/>
     <!-- Uniform 0.9698647568888262 fit to the measured flange TCP; source STL is in mm. -->
     <mesh name="end_scaler_mesh" file="end_scaler.stl"
-      scale="0.0009698647568888262 0.0009698647568888262 0.0009698647568888262"/>
+      scale="0.00096935757176298549 0.00096935757176298549 0.00096935757176298549"/>
   </asset>
 
   <worldbody>
@@ -122,7 +122,7 @@
                     <inertial mass="0.56" pos="0.006247315964285652 0.000052674142857135 0.02925774846428553"
                       fullinertia="0.001078136777174154 0.001482157538113894 0.000827646711368542 0.000000298745809129 -0.000062688685216465 0.000001043996735738"/>
                     <geom name="end_scaler_geom" type="mesh" mesh="end_scaler_mesh"
-                      pos="0.0001319752183132264 -0.0021157455344361542 0.11589872745600162"
+                      pos="-0.00082153477003469623 -0.00096573207095887025 0.11583811889150639"
                       quat="0 1 0 0" rgba="0.36 0.68 0.84 1"/>
                     <!-- Preserve the former approximate camera pose relative to the flange. -->
                     <camera name="scaler_camera" pos="0.051 0 0.0545"
@@ -131,7 +131,7 @@
                     <site name="scaler_force_site" pos="0 0 0.0275" quat="1 0 0 0"/>
                     <!-- Measured flange TCP aligned with the scaled/translated CAD tip.
                          +X along straight shaft, +Y radial, +Z = +X cross +Y. -->
-                    <site name="scaler_tcp" pos="-0.00658 -0.00209 0.22947"
+                    <site name="scaler_tcp" pos="-0.0075300000000000002 -0.00093999999999999997 0.22935"
                       quat="0.5 0.5 -0.5 0.5" size="0.002" rgba="0 1 0 1"/>
                   </body>
                 </body>

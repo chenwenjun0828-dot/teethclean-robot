@@ -55,6 +55,14 @@ def build_argparser():
         type=Path,
         help="Optionally publish a verified copy of the assembled session into a new directory",
     )
+    parser.add_argument(
+        "--tcp-mm",
+        nargs=3,
+        type=float,
+        metavar=("X", "Y", "Z"),
+        help="Optional calibrated flange TCP offset [X, Y, Z] in mm (attachment_site frame, Z > 0); "
+             "updates the simulation tool model before perception/planning",
+    )
     parser.add_argument("--view", action="store_true", help="Display registration overlay windows")
     parser.add_argument(
         "--offline-self-collision",
@@ -79,6 +87,7 @@ def main(argv=None):
         source=args.source,
         offline=args.offline_self_collision,
         perception_only=args.perception_only,
+        tcp_mm=args.tcp_mm,
         perception_config=args.perception_config,
         capture_dir=args.capture,
         mandibular_run=args.mandibular_run,
@@ -94,6 +103,12 @@ def main(argv=None):
         publish_session=args.publish_session,
     )
     print(f"Report: {root / 'pipeline_report.json'}")
+    if report.get("tcp_fit"):
+        fit = report["tcp_fit"]
+        print(
+            f"TCP fit: {fit['status']}  target_mm={fit['target_tcp_mm']}  "
+            f"robot_sha256={fit['robot_sha256_after'][:12]}"
+        )
     print(f"Session: {report.get('session') or '-'}  Region: {report.get('parameters', {}).get('region', '-')}")
     if report.get("perception", {}).get("published_session"):
         print(f"Published session: {report['perception']['published_session']}")

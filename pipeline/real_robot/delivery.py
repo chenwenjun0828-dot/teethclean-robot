@@ -110,7 +110,7 @@ def package_one(root, folder, report, row, offline):
     return summary, identity
 
 
-def write_instructions(folder, offline):
+def write_instructions(folder, offline, tool_tcp_flange_mm=None):
     scope = (
         '> **注意（`offline_unverified`）**：本包仅验证了机器人自碰撞、几何限速与 10 ms 插值，'
         '未验证牙面/对颌避碰与动力学，且保留来源限制（`hardware_execution_ready=false`）。'
@@ -179,6 +179,12 @@ python ur7e_ur_rtde_trajectory_executor.py check --trajectory $file --robot-ip $
 python ur7e_ur_rtde_trajectory_executor.py execute --trajectory $file --robot-ip $ip --keyboard --no-auto-start --out ../run_rtde_001
 ```
 {retiming_note}"""
+    tcp_note = (
+        f"\n- 本包仿真工具 TCP 法兰偏移（`attachment_site` 坐标系）：`["
+        f"{tool_tcp_flange_mm[0]:.3f}, {tool_tcp_flange_mm[1]:.3f}, {tool_tcp_flange_mm[2]:.3f}] mm`"
+        f"（仅位置几何适配，不等同于 TCP 姿态标定或硬件放行）。"
+        if tool_tcp_flange_mm is not None else ''
+    )
     (folder / 'README.md').write_text(f"""# UR7e 四档轨迹
 
 {scope}
@@ -186,7 +192,7 @@ python ur7e_ur_rtde_trajectory_executor.py execute --trajectory $file --robot-ip
 ## 目录内容与基本约定
 
 - 四档独立选择（`standoff_0mm` ~ `standoff_3mm`），不能串联；修改路径中的数字即可切换档位。
-- `0 mm` 为纯位置几何目标，未实现恒力控制。
+- `0 mm` 为纯位置几何目标，未实现恒力控制。{tcp_note}
 - 本目录同时提供两种零源码依赖的独立执行器，共用同一组四档 `trajectory.json`：
   - `ur7e_saved_trajectory_executor.py`：ROS 1 + MoveIt 执行器（Linux）
   - `ur7e_ur_rtde_trajectory_executor.py`：无 ROS 的 `ur_rtde` 执行器（Windows / Linux）
@@ -219,16 +225,41 @@ def publish(root, report):
                 raise ValueError(f"Packaging {row['standoff_mm']} mm failed: {exc}") from exc
         if len({entry['trajectory']['sha256'] for entry in entries}) != len(rows):
             raise ValueError('Duplicate trajectories across standoffs')
+        robot_model = identity.get('robot_model') if isinstance(identity, dict) else None
+        robot_model_sha256 = robot_model.get('sha256') if isinstance(robot_model, dict) else None
+        tcp_fit = report.get('tcp_fit')
+        if tcp_fit is not None:
+            tool_tcp_flange_mm = tcp_fit['target_tcp_mm']
+            if robot_model_sha256 is not None and robot_model_sha256 != tcp_fit['robot_sha256_after']:
+                raise ValueError('Planned robot_model fingerprint differs from fitted TCP model')
+        elif isinstance(robot_model, dict) and robot_model.get('path') and Path(robot_model['path']).is_file():
+            from assets.tools.fit_tool_tcp import parameters_from_xml
+            tool_tcp_flange_mm = (
+                parameters_from_xml(Path(robot_model['path']).read_bytes())['tcp_pos'] * 1000.0
+            ).tolist()
+        else:
+            tool_tcp_flange_mm = None
         manifest = dict(schema=1, perception_session=Path(report['session']).name,
                         session_manifest_sha256=report['manifest_sha256'],
                         parameters=report['parameters'], check_mode=report['check_mode'],
                         dental_environment_collision_verified=not offline,
                         dynamics_verified=not offline, hardware_execution_ready=False,
+                        tool_tcp_flange_mm=tool_tcp_flange_mm,
+                        robot_model_sha256=robot_model_sha256,
                         script=file_record(folder, folder / SCRIPT),
                         ur_rtde_script=file_record(folder, folder / UR_RTDE_SCRIPT),
                         trajectories=entries)
+        if tcp_fit is not None:
+            manifest['tcp_fit'] = dict(
+                status=tcp_fit['status'],
+                applied=tcp_fit['applied'],
+                target_tcp_mm=tcp_fit['target_tcp_mm'],
+                robot_sha256_before=tcp_fit['robot_sha256_before'],
+                robot_sha256_after=tcp_fit['robot_sha256_after'],
+                physical_calibration_verified=False,
+            )
         write_json(folder / 'delivery_manifest.json', manifest)
-        write_instructions(folder, offline)
+        write_instructions(folder, offline, tool_tcp_flange_mm=tool_tcp_flange_mm)
         if destination.exists():
             raise FileExistsError(destination)
         folder.rename(destination)

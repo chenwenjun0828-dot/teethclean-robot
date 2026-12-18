@@ -292,8 +292,8 @@
       "category": "simulation",
       "logical_name": "ur7e_with_tool",
       "format": "xml",
-      "sha256": "acf1b5424adfe5d41e7c2614d31038557db0115617e41053782ead637ed72594",
-      "size_bytes": 8824
+      "sha256": "50dfa14d92d548fc5690d8c2c523f70610d1d3e52f63fa2862b4ffa5c144ebaf",
+      "size_bytes": 8859
     },
     {
       "path": "simulation/scene_ur7e_dental.xml",
