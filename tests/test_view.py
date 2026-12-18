@@ -21,6 +21,27 @@ def sample_trajectory():
 
 
 class PlaybackTests(unittest.TestCase):
+    def test_segment_order_requires_one_complete_side(self):
+        from planning.visualization.inner_preview import validate_segment_order
+        outer = ['outer_left', 'outer_left', 'outer_front', 'outer_right']
+        validate_segment_order(outer)
+        validate_segment_order(['inner_right', 'inner_front', 'inner_left'])
+        for labels in (outer[:-1], outer + ['outer_left'], ['inner_right', *outer[2:]]):
+            with self.assertRaises(ValueError):
+                validate_segment_order(labels)
+
+    def test_inner_preview_reuses_local_clocks_and_rejects_jumps(self):
+        from planning.visualization.inner_preview import PreviewPlaylist
+        plan = sample_trajectory()
+        with self.assertRaisesRegex(ValueError, 'stopped'):
+            PreviewPlaylist([plan]*3)
+        plan.joints[-1] = plan.joints[0]
+        playlist = PreviewPlaylist([plan]*3)
+        self.assertEqual(playlist.duration, 12.)
+        self.assertTrue(np.all(np.diff(playlist.times) > 0))
+        self.assertIn('inner_front', playlist.sample(4.)['phase'])
+        np.testing.assert_allclose(playlist.sample(9.)['q'], plan.sample(1.)['q'])
+
     def test_speed_and_pause_preserve_saved_trajectory(self):
         plan = sample_trajectory()
         saved = plan.times.copy()

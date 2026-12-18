@@ -1,5 +1,8 @@
 # Planning
 
+下颌六区连续非接触仿真：`python -m planning --params config/planning_mandibular_cycle.json`。
+见[参数、启动与 JSON 说明](../docs/integration/mandibular-cycle/README.md)。整侧算法按局部参考曲线修正角度（每轴最多 20°），不同于下表的通用单区策略。当前相机会话只允许仿真。
+
 Planning 的回归测试统一位于根目录 `tests/`，运行方法见[测试说明](../tests/README.md)。
 
 已退役无生产调用的旧切线姿态函数、RRT 自由段搜索及 `planning.contracts.PlanningResult`。

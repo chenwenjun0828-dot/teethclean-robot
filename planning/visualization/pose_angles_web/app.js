@@ -205,6 +205,11 @@ async function start() {
   jaw = mesh(data.jaw_mesh); opposing = mesh(data.opposing_mesh); scene.add(jaw, opposing);
   tool = new THREE.Group();
   fullTool = mesh(data.tool_mesh, '#c3cbd0', true);
+  const tip = mesh(data.tip_mesh, '#ff9800');
+  tip.material.polygonOffset = true;
+  tip.material.polygonOffsetFactor = -2;
+  tip.visible = false;
+  tool.add(tip);
   workingTool = new THREE.Mesh(workingGeometry(fullTool.geometry), fullTool.material);
   fullTool.visible = false;
   toolAxes = axes(12); tool.add(fullTool, workingTool, toolAxes); scene.add(tool);
@@ -241,6 +246,23 @@ async function start() {
     finally { $('region').disabled = false; }
   });
   [...angleIds, 'offset', 'station'].forEach(bindPair);
+  $('target-option').hidden = !data.session || data.jaw !== 'mandibular';
+  let previous;
+  $('target-screen').addEventListener('change', () => {
+    const active = $('target-screen').checked;
+    if (active) previous = {mode, offset: $('offset-number').valueAsNumber};
+    mode = active ? 'continuous' : previous.mode;
+    setPair('offset', active ? 0 : previous.offset);
+    document.querySelectorAll('[data-mode]').forEach(b => {
+      b.disabled = active;
+      b.setAttribute('aria-pressed', String(mode === b.dataset.mode));
+    });
+    $('offset').disabled = $('offset-number').disabled = active;
+    $('motion-label').textContent = active ? '工作球候选面 · 未认证' : '非接触';
+    $('plan-action').textContent = active ? '接触初筛' : '完整规划';
+    tip.visible = active;
+    updatePose();
+  });
   $('fit').addEventListener('click', fit);
   $('reset').addEventListener('click', () => { angleIds.forEach(id => setPair(id, 0)); updatePose(); });
   $('restore').addEventListener('click', () => { picked = null; setPair('station', region.station_mm); updatePose(); });

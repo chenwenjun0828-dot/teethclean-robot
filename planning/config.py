@@ -70,6 +70,11 @@ class Config:
     contact_tolerance_mm: float | None = .05
     nonworking_clearance_mm: float = 0.
     local_angle_search: bool = True
+    adaptive_angle_limit_deg: float = 5.
+    adaptive_angle_step_deg: float = 2.5
+    pose_probe_budget: int = 0
+    probes_only: bool = False
+    contact_offset_candidates_mm: tuple = (0., .5, 1., 2., 3.)
 
     def __post_init__(self):
         continuous_path_kind(self.region)
@@ -97,9 +102,25 @@ class Config:
         if self.standoff_mm is None:
             self.standoff_mm = 0. if self.motion_mode == 'contact' else 1.5
         for name, value in asdict(self).items():
-            if name == 'local_angle_search':
+            if name == 'pose_probe_budget':
+                if type(value) is not int or value < 0:
+                    raise ValueError('pose_probe_budget must be a nonnegative integer')
+                continue
+            if name in ('local_angle_search', 'probes_only'):
                 if not isinstance(value, bool):
-                    raise ValueError('local_angle_search must be a boolean')
+                    raise ValueError(f'{name} must be a boolean')
+                continue
+            if name in ('adaptive_angle_limit_deg', 'adaptive_angle_step_deg'):
+                if (isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating))
+                        or not np.isfinite(value) or value <= 0):
+                    raise ValueError(f'{name} must be positive and finite')
+                continue
+            if name == 'contact_offset_candidates_mm':
+                values = np.asarray(value, float)
+                if (values.ndim != 1 or not len(values) or not np.isfinite(values).all()
+                        or values[0] != 0. or values[-1] > 3. or np.any(np.diff(values) <= 0)):
+                    raise ValueError('contact_offset_candidates_mm must increase from zero through at most 3 mm')
+                self.contact_offset_candidates_mm = tuple(float(x) for x in values)
                 continue
             if name in ('clearance_mm', 'working_segment_radius_mm', 'contact_tolerance_mm', 'nonworking_clearance_mm'):
                 if name == 'contact_tolerance_mm' and value is None:
@@ -143,6 +164,8 @@ class Config:
             raise ValueError('coverage must be at most 1')
         if self.motion_mode == 'non-contact' and self.clearance_mm >= self.standoff_mm:
             raise ValueError('Non-contact standoff must exceed clearance')
+        if self.adaptive_angle_step_deg > self.adaptive_angle_limit_deg:
+            raise ValueError('adaptive_angle_step_deg must not exceed adaptive_angle_limit_deg')
 
     @classmethod
     def from_saved(cls, values):

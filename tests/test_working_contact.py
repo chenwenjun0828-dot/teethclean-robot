@@ -65,6 +65,18 @@ def checker(policy=None, forbidden_z=.0005):
     return result
 
 
+class BatchClipTests(unittest.TestCase):
+    def test_mixed_domains_keep_empty_tangent_and_partial_pairs_separate(self):
+        from planning.infrastructure.contact import _clip_pairs
+        unit = np.array([[0., 0.], [1., 0.], [0., 1.]])
+        clip = np.array([unit, unit+2, unit+[1., 0.], unit+[.5, 0.]])
+        for barycentric in (False, True):
+            _, counts, area = _clip_pairs(np.broadcast_to(unit, clip.shape), clip, barycentric=barycentric)
+            np.testing.assert_array_equal(area, [.5, 0., 0., .125])
+            self.assertEqual(counts[1], 0)
+            self.assertGreater(counts[2], 0)
+
+
 class ContactPolicyTests(unittest.TestCase):
     def test_parameters_reject_nonfinite_boolean_and_wrong_sign(self):
         for name in ('contact_tolerance_mm', 'working_segment_radius_mm', 'nonworking_clearance_mm'):

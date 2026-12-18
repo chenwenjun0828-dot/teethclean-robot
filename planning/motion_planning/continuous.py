@@ -53,7 +53,7 @@ def plan_sweep(geometry, robot, checker, world, cfg, output, options, jaw_openin
         report['tilt_azimuth_policy'] = 'Fixed regional gravity Z/Y, then tool-X flip; corrections bounded to +/-5 degrees each'
     elif cfg.planning_mode == 'local_surface':
         report['normal_angle_policy'] = 'Local tooth surface normal and projected world gravity at each path position'
-        report['tilt_azimuth_policy'] = 'Local gravity Z/Y, then tool-X flip; corrections bounded to +/-5 degrees each'
+        report['tilt_azimuth_policy'] = f'Local gravity Z/Y, then tool-X flip; corrections bounded to +/-{cfg.adaptive_angle_limit_deg:g} degrees each'
     dump(output/'planning_report.json', report)
     if cfg.start_mode == 'capture' and not cfg.geometry_only and not checker.check(robot.home, cfg.clearance_mm*.001).valid:
         raise ValueError('Initial robot configuration is in collision')
@@ -179,6 +179,11 @@ def plan_sweep(geometry, robot, checker, world, cfg, output, options, jaw_openin
         dump(output/'planning_report.json', report)
         return plan, report
     except (SweepFailure, ValueError) as error:
+        if isinstance(error, SweepFailure) and error.details['reason'] == 'probes_only':
+            attempt.update(status='probes_only', **error.details)
+            report.update(status='probes_only', collision_queries=checker.calls)
+            dump(output/'planning_report.json', report)
+            return None, report
         attempt.update(status='failed', **(error.details if isinstance(error, SweepFailure) else {'reason': str(error)}))
         print(f'Continuous sweep candidate failed: {attempt}', flush=True)
         dump(output/'planning_report.json', report)

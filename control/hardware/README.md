@@ -1,5 +1,10 @@
 # Hardware Interface
 
+下颌整侧来源：`export --plan` 指向含 `cycle_parameters.json` 的单侧目录，不是单个 `0/`。
+仅允许独立通过标准重载、来源授权和整侧复核的计划。`20261130_162655` 会话不满足条件，
+导出器拒绝生成执行包。`simulation_only.json` 仅作离线核对，不能用于独立打包或控制。
+见[整侧参数与结果](../../docs/integration/mandibular-cycle/README.md)。
+
 Explicit bounded-wrist sources retain their orientation policy/budget and optional
 complete-cycle joint range/travel limits in export provenance. Export snapshots
 include the adjusted orientation reference. The controller quintic is checked

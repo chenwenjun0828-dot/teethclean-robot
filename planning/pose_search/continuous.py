@@ -17,6 +17,17 @@ def sample_sweep(path, cfg):
     return path.samples(cfg.pose_spacing_mm*.001)
 
 
+def transition_costs(a, b, cfg):
+    delta = np.asarray([x['q'] for x in a])[:, None]-np.asarray([x['q'] for x in b])[None, :]
+    qa = Rotation.from_matrix(np.array([x['pose'][:3, :3] for x in a])).as_quat()
+    qb = Rotation.from_matrix(np.array([x['pose'][:3, :3] for x in b])).as_quat()
+    angle = np.degrees(2*np.arccos(np.clip(abs(qa@qb.T), 0., 1.)))
+    cost = np.sum(delta**2, axis=2)+.0005*angle**2
+    cost[(np.max(abs(delta), axis=2) > cfg.joint_step_rad) |
+         (angle > cfg.max_orientation_step_deg)] = np.inf
+    return cost
+
+
 def whole_path_search(nodes, cfg, edge_valid, seed, node_valid=None):
     """Lazy shortest path on a layered graph; never restarts after an empty cut."""
     if len(nodes) < 2:
@@ -26,15 +37,7 @@ def whole_path_search(nodes, cfg, edge_valid, seed, node_valid=None):
         raise SweepFailure('no_collision_free_ik', layer=layer)
     transitions = []
     for i in range(1, len(nodes)):
-        a, b = nodes[i-1], nodes[i]
-        delta = np.asarray([x['q'] for x in a])[:, None]-np.asarray([x['q'] for x in b])[None, :]
-        qa = Rotation.from_matrix(np.array([x['pose'][:3, :3] for x in a])).as_quat()
-        qb = Rotation.from_matrix(np.array([x['pose'][:3, :3] for x in b])).as_quat()
-        angle = np.degrees(2*np.arccos(np.clip(abs(qa@qb.T), 0., 1.)))
-        cost = np.sum(delta**2, axis=2)+.0005*angle**2
-        cost[(np.max(abs(delta), axis=2) > cfg.joint_step_rad) |
-             (angle > cfg.max_orientation_step_deg)] = np.inf
-        transitions.append(cost)
+        transitions.append(transition_costs(nodes[i-1], nodes[i], cfg))
     checked, blocked = set(), []
     checked_nodes, blocked_nodes, blocked_node_details = set(), set(), []
     while True:

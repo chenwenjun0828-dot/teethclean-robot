@@ -14,14 +14,37 @@ from .motion_planning.continuous import plan_sweep
 from .motion_planning.validation import validate
 
 
+def run_cycles(cycles, output):
+    from .motion_planning.mandibular_cycle import generate, assemble
+    from control.hardware.cycle_export import export_preview
+    for params in cycles:
+        root = output/params['side']
+        root.mkdir(parents=True, exist_ok=False)
+        print(f"{params['side']}: {params['check_mode']}, simulation only; output: {root}", flush=True)
+        dump(root/'cycle_parameters.json', params)
+        for region in params['regions']:
+            generate(region, root, params)
+        if params['check_mode'] == 'full':
+            assemble(root, params['side'] == 'inner', params)
+            export_preview(root)
+        else:
+            dump(root/'diagnostic.json', dict(status='diagnostic_only', simulation_only=True,
+                 execution_ready=False, robot_execution_allowed=False, cycle=params))
+            print(root/'diagnostic.json', 'diagnostic only; no execution or trajectory export', flush=True)
+
+
 def run(inputs, output, cfg=None, export_geometry_only=False, mount_position_m=None,
         world_from_scan=None, sweep_options=None, model_data=None, jaw_opening_deg=None,
-        duration_s=None, session_info=None):
+        duration_s=None, session_info=None, jaw_cache=None):
     from pipeline.simulation import create_simulation, DENTAL_MODEL_PATH
     prepared = PreparedRegion.load(inputs) if isinstance(inputs, (str, Path)) else inputs
     if not isinstance(prepared, PreparedRegion):
         raise TypeError('Planning requires a PreparedRegion or perception_region.json; run perception first')
     cfg = cfg or Config(region=prepared.region)
+    if cfg.probes_only and not (cfg.pose_probe_budget and prepared.inputs.jaw == 'mandibular'
+                               and cfg.planning_mode == 'local_surface' and cfg.check_mode == 'full'
+                               and cfg.tool_contact_policy() is not None and cfg.standoff_mm == 0.):
+        raise ValueError('Pose probes require a positive budget and full mandibular local-surface contact checks')
     prepared.validate(cfg.region)
     inputs = prepared.inputs
     if duration_s is not None and (isinstance(duration_s, bool) or not np.isfinite(duration_s) or duration_s <= 0):
@@ -78,6 +101,7 @@ def run(inputs, output, cfg=None, export_geometry_only=False, mount_position_m=N
                    world_from_scan_m=world)
     dump(output/'request.json', request)
     robot = Robot(model, data)
+    target_checker = None
     if cfg.geometry_only:
         # No tooth meshes are loaded: geometry-only runs never query collisions.
         checker = NoCollisionChecker(robot)
@@ -89,7 +113,13 @@ def run(inputs, output, cfg=None, export_geometry_only=False, mount_position_m=N
     else:
         contact_policy = cfg.tool_contact_policy()
         collision_options = {'contact_policy': contact_policy} if contact_policy is not None else {}
+        if jaw_cache is not None:
+            collision_options['jaw_cache'] = jaw_cache
         checker = CollisionChecker(robot, {inputs.jaw: world}, {inputs.jaw: inputs.scan}, **collision_options)
+        if inputs.jaw == 'mandibular' and contact_policy is not None:
+            from planning.infrastructure.target_surface import TargetScreen, TargetSurface, TargetCollisionChecker
+            checker = TargetCollisionChecker(TargetScreen(checker, TargetSurface(prepared)))
+            target_checker = checker
         if contact_policy is not None:
             dump(output/'tool_contact_manifest.json', checker.contact_manifest)
             request['tool_contact_manifest_file'] = fingerprint(output/'tool_contact_manifest.json')
@@ -100,6 +130,8 @@ def run(inputs, output, cfg=None, export_geometry_only=False, mount_position_m=N
                               jaw_opening_deg=jaw_settings.opening_deg, duration_s=duration_s,
                               reference=prepared.reference)
     report['geometry_owner'] = 'perception'
+    if target_checker is not None:
+        report['search_collision_cache'] = target_checker.finish_search()
     report['perception_reference_file'] = request['perception_reference_file']
     report['collision_queries'] = checker.calls
     if session_info is not None:

@@ -174,8 +174,14 @@ class PosePreview:
         transform = body_transform(self.model, self.data, other_jaw)
         other.vertices = o3d.utility.Vector3dVector(
             np.asarray(other.vertices) @ transform[:3, :3].T + (transform[:3, 3]-self.origin)*1000)
+        from planning.infrastructure.contact import partition_working_faces
+        tool = tool_mesh_tcp(self.model, self.data)
+        faces = np.asarray(tool.triangles)
+        _, ids, _, _ = partition_working_faces(np.asarray(tool.vertices)*.001, faces, np.eye(4),
+                                               Config(standoff_mm=0.).tool_contact_policy())
+        tip = o3d.geometry.TriangleMesh(tool.vertices, o3d.utility.Vector3iVector(faces[ids]))
         return {'jaw_mesh': mesh_record(self.mesh), 'opposing_mesh': mesh_record(other),
-                'tool_mesh': mesh_record(tool_mesh_tcp(self.model, self.data)),
+                'tool_mesh': mesh_record(tool), 'tip_mesh': mesh_record(tip),
                 'regions': self.available, 'initial': self.region_record(self.region),
                 'angles_deg': self.angles, 'standoff_mm': self.offset, 'planning_mode': self.mode,
                 'jaw_opening_deg': self.jaw.opening_deg, 'display_origin_world_m': self.origin.tolist(),

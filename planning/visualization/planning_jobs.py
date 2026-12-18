@@ -28,20 +28,27 @@ class PlanningJobs:
         self.closed = False
 
     def configuration(self, values):
-        if not isinstance(values, dict) or set(values) != PARAMETERS:
+        if not isinstance(values, dict) or set(values) not in (PARAMETERS, PARAMETERS | {'target_screen'}):
             raise ValueError('Submit exactly the supported planning parameters')
         values = copy.deepcopy(values)
+        screen = values.get('target_screen', False)
+        if type(screen) is not bool or (screen and (values['planning_mode'] != 'continuous'
+                or values['check_mode'] != 'full' or values['standoff_mm'] != 0)):
+            raise ValueError('Target screening requires full, continuous and zero standoff')
+        motion = 'contact' if screen else 'non-contact'
         angles = resolve_pose_angles(values['pose_angles_deg'])
         cfg = Config(region=values['region'], planning_mode=values['planning_mode'],
                      tilt_deg=angles[0], tilt_azimuth_deg=angles[1],
-                     standoff_mm=values['standoff_mm'], motion_mode='non-contact',
+                     standoff_mm=values['standoff_mm'], motion_mode=motion,
                      speed_mm_s=values['speed_mm_s'], transfer_speed_mm_s=values['transfer_speed_mm_s'],
                      pose_spacing_mm=values['pose_spacing_mm'],
                      local_angle_search=values['local_angle_search'], check_mode=values['check_mode'])
         if cfg.standoff_mm > 30:
             raise ValueError('Interactive standoff must be within 0..30 mm')
         source = self.source(cfg.region)
-        return {**source, **values, 'motion_mode': 'non-contact',
+        if screen and (not source.get('perception_session') or source.get('jaw') != 'mandibular'):
+            raise ValueError('Target screening requires a mandibular session')
+        return {**source, **values, 'motion_mode': motion,
                 'export_geometry_only': False, 'execute': False, 'headless': True,
                 'orientation_audit': 'strict'}
 

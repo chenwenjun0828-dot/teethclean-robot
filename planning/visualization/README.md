@@ -1,5 +1,26 @@
 # 交互式洁治器姿态查看器
 
+内侧三区单次连续扫掠：`python -m planning.visualization.inner_preview --segments --root outputs/inner_continuous_1217 --speed 5 --distance 1.2`。
+顺序为右后牙、前牙、左后牙。只回放已保存的非接触参考轨迹，`--distance 0.18` 可看近景。生成方式见[开发工具](../tools/README.md)。
+
+外侧三区单次连续扫掠：`python -m planning.visualization.inner_preview --segments --root outputs/outer_continuous_1217 --speed 5 --distance 1.2`。
+近景可改为 `--distance 0.18`。仅首尾回拍摄位，区域间在共同静止关节位衔接。该命令回放规划轨迹，不重新执行控制；实际跟踪见对应目录 `execution_trace.csv`。重新生成见[开发工具](../tools/README.md)。
+
+下颌外侧局部牙面联播：`python -m planning.visualization.inner_preview --segments --root outputs/outer_local_1216/segments --speed 10 --distance 1.2`。
+依次播放左后牙、前牙、右后牙的九段非接触仿真轨迹。扫掠节点离面 1 mm，三个角度相对各区输入分别最多调整 5°。
+每段均返回同一拍摄位，未覆盖区间见 `summary.json` 的 `omitted_parameter_mm`。该命令只回放已生成的实验结果，不重新规划或连接硬件。
+
+局部牙面分段联播：`python -m planning.visualization.inner_preview --segments --root outputs/inner_local_1216/segments --speed 5`。
+只读加载该批 `summary.json` 和各段 `audit.json`、`preview.npz`。七段分别从拍摄位进场、离面扫掠、退回拍摄位；
+前牙和左后牙有未覆盖区间，详见 `omitted_parameter_mm`。仅做双颌网格与自碰撞采样复核，没有动力学或实机许可。
+该批为隔离规划实验产物，普通单区 CLI 不会生成同样的分段目录。
+
+下颌内侧三区几何联播：`python -m planning.visualization.inner_preview --root outputs/inner_angles_1216/preview --speed 5`。
+根目录须包含同场景的 `inner_right`、`inner_front`、`inner_left` 三份 `geometry_only_verified` 结果。
+按该顺序播放各自的进场、扫掠、返回，接缝须为相同静止关节位，不补插值。
+`--paused` 暂停启动，`--distance 1.2` 查看整臂，空格暂停或继续，N/P 逐点，R 从头播放。
+只用于 MuJoCo 运动学预览，未检查碰撞及动力学，不能交给控制器或真机。
+
 查看器和区域规划统一提供三种姿态模式：**区域固定**（`simple`）、**局部牙面**
 （`local_surface`）、**局部严格**（`continuous`）。局部牙面在不可行时允许三个角度
 分别在请求值 ±5° 内修正；局部严格保持原请求角度，不自动修正。两者都使用每个位置
@@ -48,7 +69,10 @@ Session 输入不能与 `--perception-result` 或 `--jaw-opening-deg` 混用；
 4. 查看实际 TCP 路径、结果、诊断日志和本次参数。完整机械臂动画使用结果区的回放命令。
 5. 修改参数后旧结果标为待重新规划。每轮结果独立保存，可取消当前任务后重试。
 
-本轮只开放非接触规划，默认额外避障间隙为 `0 mm`，接触和相交仍被拒绝；离面距离必须严格大于零。
+完整规划只开放非接触模式，默认额外避障间隙为 `0 mm`，接触和相交仍被拒绝；离面距离必须严格大于零。
+下颌 session 可另选“目标接触初筛”（`--target-screen`），固定局部严格、零偏移、full 检查。
+橙色面片为 TCP 工作球候选面，不是已确认的有效侧。该诊断在必要条件失败时提前结束，
+即使未检出失败也不生成可执行计划，CLI 返回 2；不替代完整规划。见 [六区初筛](../tools/README.md)。
 旧轨迹继续使用保存的间隙。路径位置只改变预览点，不裁剪规划区域；
 牙面选点模式下禁止提交，需恢复路径参考并退出选点。
 区域固定和局部牙面模式允许既有的有界角度修正；关闭逐位置微调不关闭整区修正。

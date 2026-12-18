@@ -37,7 +37,8 @@
       <div class="toggles"><label><input id="tool-full" type="checkbox">完整器械</label><label><input id="axes" type="checkbox" checked>TCP 坐标轴</label><label><input id="reference" type="checkbox">固定参考轴</label></div>
       <dl><div><dt>三角度 · °</dt><dd id="angle-values">–</dd></div><div><dt>参考点 · 口扫 mm</dt><dd id="point-values">–</dd></div><div><dt>参考来源</dt><dd id="reference-value">牙龈路径</dd></div></dl>
       <section class="planning" aria-label="规划参数与结果">
-        <h2>轨迹规划 <span>非接触</span></h2>
+        <h2>轨迹规划 <span id="motion-label">非接触</span></h2>
+        <div id="target-option" hidden><label><input type="checkbox" id="target-screen">目标接触初筛 · 仅仿真</label></div>
         <div class="field"><label for="trace-speed">沿线速度 · mm/s</label><input id="trace-speed" type="number" min="0.001" step="any" required></div>
         <div class="field"><label for="transfer-speed">进出场速度 · mm/s</label><input id="transfer-speed" type="number" min="0.001" step="any" required></div>
         <details><summary>高级参数</summary>
@@ -46,7 +47,7 @@
         </details>
         <div class="plan-actions">
           <button id="check-reach" disabled><i data-lucide="scan-line"></i>可达性检查</button>
-          <button id="plan-full" disabled><i data-lucide="route"></i>完整规划</button>
+          <button id="plan-full" disabled><i data-lucide="route"></i><span id="plan-action">完整规划</span></button>
           <button id="cancel-plan" title="取消本次规划" aria-label="取消本次规划" disabled><i data-lucide="square"></i></button>
           <button id="export-plan" title="导出当前规划配置" aria-label="导出当前规划配置" disabled><i data-lucide="file-down"></i></button>
         </div>

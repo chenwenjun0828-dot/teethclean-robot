@@ -36,7 +36,7 @@ class Check:
 class CollisionChecker:
     mode = 'full'
 
-    def __init__(self, robot, jaw_transforms=None, scan_paths=None, contact_policy=None):
+    def __init__(self, robot, jaw_transforms=None, scan_paths=None, contact_policy=None, *, jaw_cache=None):
         self.robot = robot; self.model = robot.model
         if contact_policy is not None and not isinstance(contact_policy, ContactPolicy):
             raise TypeError('contact_policy must be a ContactPolicy or None')
@@ -54,14 +54,26 @@ class CollisionChecker:
             mesh = o3d.io.read_triangle_mesh(str(scan))
             transform = (jaw_transforms or {}).get(jaw, body_transform(robot.model, robot.data, jaw))
             self.dental_transforms[jaw] = transform.copy()
-            self.meshes.append(bvh(np.asarray(mesh.vertices)*.001, np.asarray(mesh.triangles)))
+            vertices = np.asarray(mesh.vertices)*.001
+            faces = np.asarray(mesh.triangles, np.int64)
+            digest = array_hash(vertices, faces)
+            key = (digest, transform.tobytes(), contact_policy)
+            cached = jaw_cache.get(jaw) if jaw_cache is not None else None
+            if cached is not None and cached[0] == key:
+                _, shape, surface = cached
+            else:
+                shape = bvh(vertices, faces)
+                surface = (HeightfieldContactSurface(vertices @ transform[:3, :3].T+transform[:3, 3], faces)
+                           if contact_policy is not None else None)
+                if jaw_cache is not None:
+                    jaw_cache[jaw] = (key, shape, surface)
+            self.meshes.append(shape)
             self.teeth.append((jaw, fcl.CollisionObject(self.meshes[-1], fcl.Transform(transform[:3, :3], transform[:3, 3]))))
             world_vertices = np.asarray(mesh.vertices)*.001 @ transform[:3, :3].T+transform[:3, 3]
             self.tooth_bounds[jaw] = (world_vertices.min(axis=0), world_vertices.max(axis=0))
             if contact_policy is not None:
-                self.contact_surfaces[jaw] = HeightfieldContactSurface(world_vertices, np.asarray(mesh.triangles))
-                jaw_manifest[jaw] = {'loaded_mesh_sha256': array_hash(
-                    np.asarray(mesh.vertices, np.float64)*.001, np.asarray(mesh.triangles, np.int64)),
+                self.contact_surfaces[jaw] = surface
+                jaw_manifest[jaw] = {'loaded_mesh_sha256': digest,
                     'world_from_scan_m': transform.tolist()}
         self.parts = []
         self.part_bounds = {}

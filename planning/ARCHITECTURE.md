@@ -1,5 +1,12 @@
 # Planning Architecture
 
+`--cycle` opts into the session-specific `cycle_config` and `pipeline.run_cycles` path.
+`motion_planning.mandibular_cycle` consumes one PreparedRegion per sweep and preserves
+each trace clock. The side manifest binds three stopped sweeps; `cycle_validation`
+rebuilds their references before simulation JSON export. Partial checks never assemble.
+This contract is distinct from a single-region `load_verified` plan. The compatibility
+tool `outer_cycle` delegates to the same implementation.
+
 The package root contains the planning CLI, Config, pipeline and session adapter.
 Regional/local orientation construction lives in `pose_search.regional`.
 Commands run the implementation modules directly: `visualization.view`,

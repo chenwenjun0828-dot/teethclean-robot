@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from control.hardware.moveit_runtime import MoveItPoints
-from control.hardware.ros_export import sample_grid
+from control.hardware.ros_export import export_points
 from control.hardware.trajectory_contract import sha256, unique_json_object, write_json
 from control.position import execute
 from pipeline.simulation import PROJECT_ROOT, body_transform, create_simulation
@@ -94,18 +94,6 @@ def circle_audit(poses, reference, tolerance_mm=.05, angle_tolerance_deg=.1):
                 closure_error_mm=float(np.linalg.norm(poses[-1, :3, 3]-poses[0, :3, 3])*1000),
                 position_tolerance_mm=tolerance_mm, orientation_tolerance_deg=angle_tolerance_deg,
                 continuous_bound_verified=False)
-
-
-def export_points(plan):
-    points = []
-    for t in sample_grid(plan, .01, 1.):
-        state = plan.sample(t)
-        points.append(dict(time_from_start=float(t), positions=state['q'].tolist(),
-                           velocities=state['dq'].tolist(), accelerations=state['ddq'].tolist()))
-    # Pin the known stopped endpoints rather than retaining floating-point spline noise.
-    for point, q in ((points[0], plan.joints[0]), (points[-1], plan.joints[-1])):
-        point.update(positions=q.tolist(), velocities=[0.]*6, accelerations=[0.]*6)
-    return dict(joint_names=[name.removeprefix('ur_') for name in plan.joint_names], points=points)
 
 
 def source_fingerprints():

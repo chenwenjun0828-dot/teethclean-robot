@@ -1,0 +1,8 @@
+{
+  "inner_right": {"pose_angles_deg": [-145.63, -106.25, 23.75], "standoff_mm": 1.0},
+  "inner_front": {"pose_angles_deg": [-136.25, -81.25, 8.75], "standoff_mm": 1.0},
+  "inner_left": {"pose_angles_deg": [143.75, -101.87, -26.25], "standoff_mm": 1.0},
+  "outer_left": {"pose_angles_deg": [-46.87, 46.88, -98.13], "standoff_mm": 1.0},
+  "outer_front": {"pose_angles_deg": [-17.5, 5, -18.12], "standoff_mm": 1.0},
+  "outer_right": {"pose_angles_deg": [135, -116.88, -60], "standoff_mm": 1.0}
+}

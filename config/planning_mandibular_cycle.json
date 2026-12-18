@@ -1,0 +1,13 @@
+{
+  "cycle": "both",
+  "region_params": "config/mandibular_regions.json",
+  "perception_session": "assets/perception/sessions/20261130_162655",
+  "session_camera_frame": "color_optical",
+  "planning_mode": "local_surface",
+  "motion_mode": "non-contact",
+  "check_mode": "full",
+  "speed_mm_s": 1.0,
+  "transfer_speed_mm_s": 150.0,
+  "headless": true,
+  "out": "outputs/mandibular_cycle"
+}

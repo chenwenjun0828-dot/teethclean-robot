@@ -19,6 +19,7 @@ from numbers import Real
 import numpy as np
 import open3d as o3d
 import fcl
+from scipy.spatial import cKDTree
 
 
 SEPARATION_BAND_M = .002
@@ -95,42 +96,43 @@ def _segments_meet(a, b, c, d, eps):
             min(cross[2:]) <= tol and max(cross[2:]) >= -tol)
 
 
-def _intersection_area(subject, clip):
-    polygon = list(subject)
-    for a, b in zip(clip, np.roll(clip, -1, axis=0)):
-        output = []
-        for p, q in zip(polygon, polygon[1:]+polygon[:1]):
-            dp, dq = _cross2(b-a, p-a), _cross2(b-a, q-a)
-            if dp >= 0:
-                output.append(p)
-            if (dp >= 0) != (dq >= 0):
-                output.append(p+(q-p)*(dp/(dp-dq)))
-        polygon = output
-        if not polygon:
-            return 0.
-    polygon = np.asarray(polygon)
-    return abs(float(np.sum(_cross2(polygon, np.roll(polygon, -1, axis=0)))))*.5
-
-
-def _clip_domain(flat_tool, flat_jaw):
-    """Exact linear clipping in tool barycentric coordinates, even edge-on."""
-    polygon = [np.array([0., 0.]), np.array([1., 0.]), np.array([0., 1.])]
-    directions = flat_tool[1:]-flat_tool[0]
-    for a, b in zip(flat_jaw, np.roll(flat_jaw, -1, axis=0)):
-        edge = b-a
-        constant = _cross2(edge, flat_tool[0]-a)
-        coefficients = _cross2(edge, directions)
-        output = []
-        for p, q in zip(polygon, polygon[1:]+polygon[:1]):
-            dp, dq = constant+coefficients@p, constant+coefficients@q
-            if dp >= 0:
-                output.append(p)
-            if (dp >= 0) != (dq >= 0):
-                output.append(p+(q-p)*(dp/(dp-dq)))
-        polygon = output
-        if not polygon:
-            return np.empty((0, 2))
-    return np.asarray(polygon)
+def _clip_pairs(subject, clip, *, barycentric=False):
+    """Clip independent triangle pairs, keeping vertex order and inclusive edges."""
+    polygon = (np.broadcast_to([[0., 0.], [1., 0.], [0., 1.]], subject.shape)
+               if barycentric else subject)
+    counts = np.full(len(subject), 3)
+    rows = np.arange(len(subject))[:, None]
+    for k in range(3):
+        a = clip[:, k]
+        edge = clip[:, (k+1)%3]-a
+        if barycentric:
+            constant = _cross2(edge, subject[:, 0]-a)
+            coeff = _cross2(edge[:, None], subject[:, 1:]-subject[:, :1])
+            dist = constant[:, None]+(coeff[:, None, None, :] @ polygon[..., None])[..., 0, 0]
+        else:
+            dist = _cross2(edge[:, None], polygon-a[:, None])
+        col = np.arange(polygon.shape[1])
+        valid = col < counts[:, None]
+        nxt = np.where(col+1 < counts[:, None], col+1, 0)
+        inside = dist >= 0
+        crossing = valid & (inside != inside[rows, nxt])
+        keep = valid & inside
+        ends = np.cumsum(keep.astype(int)+crossing, axis=1)
+        counts = ends[:, -1]
+        out = np.zeros((len(subject), max(1, int(counts.max(initial=0))), 2))
+        i, j = np.nonzero(keep)
+        out[i, ends[i,j]-1-crossing[i,j]] = polygon[i,j]
+        i, j = np.nonzero(crossing)
+        q = nxt[i,j]
+        t = dist[i,j]/(dist[i,j]-dist[i,q])
+        out[i, ends[i,j]-1] = polygon[i,j]+(polygon[i,q]-polygon[i,j])*t[:, None]
+        polygon = out
+    areas = np.zeros(len(subject))
+    for size in np.unique(counts[counts > 0]):
+        mask = counts == size
+        p = polygon[mask, :size]
+        areas[mask] = abs(_cross2(p, np.roll(p, -1, axis=1)).sum(axis=1))*.5
+    return polygon, counts, areas
 
 
 def _projected_overlap(triangle, candidates):
@@ -181,6 +183,8 @@ class HeightfieldContactSurface:
         self.high = self.triangles.max(axis=1)
         self.mesh_low = self.low.min(axis=0)
         self.mesh_high = self.high.max(axis=0)
+        self._centers = cKDTree((self.low+self.high)*.5)
+        self._radius = float((self.high-self.low).max())*.5
         raw = np.cross(self.triangles[:, 1]-self.triangles[:, 0],
                        self.triangles[:, 2]-self.triangles[:, 0])
         lengths = np.linalg.norm(raw, axis=1)
@@ -220,6 +224,7 @@ class HeightfieldContactSurface:
         # Index-based manifold tests alone do not detect duplicate geometric
         # sheets or a planar patch that overlaps itself with different IDs.
         patch_low, patch_high = flat_patch.min(axis=1), flat_patch.max(axis=1)
+        pairs = []
         for i, triangle in enumerate(flat_patch):
             overlaps = np.flatnonzero(np.all(patch_low[i+1:] < patch_high[i], axis=1) &
                                       np.all(patch_high[i+1:] > patch_low[i], axis=1))+i+1
@@ -228,8 +233,11 @@ class HeightfieldContactSurface:
                 # the 3x3 equality count is their exact intersection cardinality.
                 if np.count_nonzero(self.faces[ids[i], :, None] == self.faces[ids[j], None, :]) >= 2:
                     continue  # Consistently wound adjacent projections lie on opposite sides.
-                if _intersection_area(triangle, flat_patch[j]) > 1e-24:
-                    return WorkingGap(False, None, 'overlapping_local_faces')
+                pairs.append((i, j))
+        if pairs:
+            left, right = np.asarray(pairs).T
+            if np.any(_clip_pairs(flat_patch[left], flat_patch[right])[2] > 1e-24):
+                return WorkingGap(False, None, 'overlapping_local_faces')
         faces = self.faces[ids]
         edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
         unique, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
@@ -245,10 +253,13 @@ class HeightfieldContactSurface:
         if box_gap > SEPARATION_BAND_M:
             # A whole-jaw AABB proof excludes contact, with no signed-gap claim.
             return WorkingGap(True, None, 'aabb_separated_no_contact_permission')
-        nearby = np.linalg.norm(np.maximum(0., np.maximum(self.low-high, low-self.high)), axis=1)
+        # Enclose every potentially overlapping face AABB, then apply the original exact test.
+        radius = (high-low).max()*.5+self._radius+SEPARATION_BAND_M+GEOMETRY_ROUNDOFF_M
+        index = np.asarray(sorted(self._centers.query_ball_point((low+high)*.5, radius, p=np.inf)), dtype=int)
+        nearby = np.linalg.norm(np.maximum(0., np.maximum(self.low[index]-high, low-self.high[index])), axis=1)
         failure = None
         for band in SUPPORT_BANDS_M:
-            ids = np.flatnonzero(nearby <= band)
+            ids = index[nearby <= band]
             if not len(ids):
                 break
             result = self._verify_patch(triangles, ids, band)
@@ -258,7 +269,7 @@ class HeightfieldContactSurface:
                 failure = result
         if failure is None:
             return WorkingGap(False, None, 'no_local_orientation_support')
-        return self._verify_triangle_charts(triangles, np.flatnonzero(nearby <= SEPARATION_BAND_M))
+        return self._verify_triangle_charts(triangles, index[nearby <= SEPARATION_BAND_M])
 
     def _verify_triangle_charts(self, triangles, nearby_ids, depth=0):
         if self._seed_scene is None:
@@ -381,28 +392,20 @@ class HeightfieldContactSurface:
                 if any(_segments_meet(segment[0], segment[1], triangle[i], triangle[(i+1) % 3],
                                       GEOMETRY_ROUNDOFF_M) for i in range(3)):
                     return WorkingGap(False, None, 'projection_crosses_patch_boundary')
-        minimum = float('inf')
-        maximum_magnitude = 0.
-        for triangle, flat_triangle in zip(triangles, flat_work):
-            covered_area = 0.
-            low2, high2 = flat_triangle.min(axis=0), flat_triangle.max(axis=0)
-            candidates = np.flatnonzero(np.all(patch_low <= high2, axis=1) &
-                                        np.all(patch_high >= low2, axis=1))
-            for i in candidates:
-                domain = _clip_domain(flat_triangle, flat_patch[i])
-                if not len(domain):
-                    continue
-                covered_area += abs(float(np.sum(_cross2(domain, np.roll(domain, -1, axis=0)))))*.5
-                points3 = triangle[0]+domain @ (triangle[1:]-triangle[0])
-                gaps = (points3-patch[i, 0]) @ self.normals[ids[i]] / alignment[i]
-                minimum = min(minimum, float(gaps.min()))
-                maximum_magnitude = max(maximum_magnitude, float(np.abs(gaps).max()))
-            # Lambda triangle has area 1/2. Degenerate projected triangles can
-            # duplicate domains on a shared internal edge; continuous adjacent
-            # facets agree there. Boundary exclusion above already proves union
-            # coverage, and this catches clipping arithmetic/query failures.
-            if covered_area < .5-1e-10:
-                return WorkingGap(False, None, 'incomplete_clipped_surface_coverage')
+        left, right = np.nonzero(np.all(patch_low <= work_high[:, None], axis=2) &
+                                 np.all(patch_high >= work_low[:, None], axis=2))
+        domains, counts, areas = _clip_pairs(flat_work[left], flat_patch[right], barycentric=True)
+        # The complete barycentric domain has area 1/2, including edge-on projections.
+        if np.any(np.bincount(left, weights=areas, minlength=len(triangles)) < .5-1e-10):
+            return WorkingGap(False, None, 'incomplete_clipped_surface_coverage')
+        minimum, maximum_magnitude = np.inf, 0.
+        for size in np.unique(counts[counts > 0]):
+            mask = counts == size
+            tri, i = triangles[left[mask]], right[mask]
+            points3 = tri[:, :1]+domains[mask, :size] @ (tri[:, 1:]-tri[:, :1])
+            gaps = ((points3-patch[i, :1]) @ self.normals[ids[i], :, None])[..., 0]/alignment[i, None]
+            minimum = min(minimum, float(gaps.min()))
+            maximum_magnitude = max(maximum_magnitude, float(np.abs(gaps).max()))
         if not np.isfinite(minimum):
             return WorkingGap(False, None, 'invalid_directional_gap')
         # Every complete tool-to-support segment must stay in the band used

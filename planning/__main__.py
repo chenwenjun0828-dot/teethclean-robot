@@ -25,6 +25,8 @@ from pipeline.parameters import add_parameter_file, parse_parameters
 def build_argparser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     add_parameter_file(parser)
+    parser.add_argument('--cycle', choices=('inner','outer','both'), help='Mandibular non-contact simulation')
+    parser.add_argument('--region-params', type=Path, help='Cycle angles and standoffs by region')
     parser.add_argument('--jaw', choices=['mandibular', 'maxillary'], default='mandibular')
     parser.add_argument('--region', choices=REGIONS, default='outer_front')
     parser.add_argument('--planning-mode', choices=PLANNING_MODES, default='simple',
@@ -59,6 +61,8 @@ def build_argparser() -> argparse.ArgumentParser:
     parser.add_argument('--sweep-trim-mm', type=float, default=1.)
     parser.add_argument('--flip-deg', '--fixed-roll-deg', dest='fixed_roll_deg', type=float, help='Flip about tool +X, in degrees')
     parser.add_argument('--motion-mode', choices=['non-contact', 'contact'])
+    parser.add_argument('--target-screen', action='store_true',
+                        help='Mandibular session target-contact screening only; never executes')
     parser.add_argument('--standoff-mm', type=float)
     parser.add_argument('--working-segment-radius-mm', type=float, default=1.,
                         help='Contact-mode working sphere radius around TCP (default: 1 mm)')
@@ -126,11 +130,23 @@ def main(argv=None):
     if args.out is not None and args.out.exists() and any(args.out.iterdir()):
         parser.error('Use a new empty output directory')
 
+    if args.region_params and not args.cycle:
+        parser.error('--region-params requires --cycle')
     inputs = Inputs.defaults(args.jaw)
     for name, value in [('scan', args.scan), ('topology', args.topology), ('prediction', args.prediction_dir)]:
         if value is not None:
             setattr(inputs, name, value.resolve())
     try:
+        if args.cycle:
+            from .cycle_config import parse_cycle
+            from .pipeline import run_cycles
+            cycles = parse_cycle(args, supplied)
+            if args.dry_run:
+                print(json.dumps(dict(status='validated', mode='dry-run', simulation_only=True,
+                                      robot_execution_allowed=False, cycles=cycles), indent=2))
+            else:
+                run_cycles(cycles, args.out)
+            return 0
         prepared = None
         session_region = None
         session_info = None
@@ -189,6 +205,11 @@ def main(argv=None):
                      max_orientation_step_deg=args.max_orientation_step_deg)
         options = SweepOptions(trim_mm=args.sweep_trim_mm,
                                fixed_roll_deg=roll)
+        if args.target_screen and (session_region is None or args.jaw != 'mandibular' or args.execute
+                or args.export_geometry_only or args.no_output or cfg.check_mode != 'full'
+                or cfg.standoff_mm != 0 or cfg.planning_mode != 'continuous'
+                or cfg.tool_contact_policy() != Config(standoff_mm=0.).tool_contact_policy()):
+            raise ValueError('Target screening requires a mandibular session, full, continuous, zero offset and default contact policy')
         if args.duration is not None and (not np.isfinite(args.duration) or args.duration <= 0):
             raise ValueError('--duration must be positive and finite')
         if prepared is None:
@@ -222,6 +243,21 @@ def main(argv=None):
         elif prepared is None:
             dataset = resolve_regional_dataset(inputs, args.regional_dataset)
             prepared = prepare_region(inputs, cfg, options, world_from_scan=world, regional_dataset=dataset)
+        if args.target_screen:
+            from .infrastructure.collision import CollisionChecker
+            from .infrastructure.robot import Robot
+            from .infrastructure.target_surface import TargetScreen, TargetSurface
+            from .pose_search.target_screen import screen, tip_frame
+            args.out.mkdir(parents=True, exist_ok=True)
+            checker = CollisionChecker(Robot(*session_scene), {'mandibular': world},
+                                       {'mandibular': prepared.inputs.scan}, cfg.tool_contact_policy())
+            target = TargetSurface(prepared)
+            result = screen(TargetScreen(checker, target), world, tip_frame(checker), cfg, roll)
+            dump(args.out/'planning_report.json', dict(status='target_screen_only', attempts=[result],
+                 execution_ready=False, robot_execution_allowed=False, target_hash=target.digest,
+                 error='Target screening only; active tip side not certified'))
+            print(result, flush=True)
+            return 2
         if args.no_output:
             with tempfile.TemporaryDirectory(prefix='dental_planning_') as directory:
                 _, plan, report, scene = run(prepared, Path(directory), cfg, args.export_geometry_only,

@@ -102,6 +102,14 @@ class SimplePlanningTests(unittest.TestCase):
         wrapped = build_reference(self.geometry, replace(self.cfg, tilt_azimuth_deg=179.), SweepOptions(fixed_roll_deg=179.), 1.)
         np.testing.assert_allclose(wrapped.measured_offset(wrapped.rotation_for_offset([0., 5., 5.])), [0., 5., 5.], atol=1e-10)
 
+    def test_normal_contact_offsets_are_saved_and_replayed(self):
+        baseline = self.path.position(self.path.end/2)
+        self.path.set_contact_offsets([0., self.path.end/2, self.path.end], [0., 2., 0.])
+        shifted = self.path.position(self.path.end/2)
+        np.testing.assert_allclose(shifted-baseline, self.path.normal(self.path.end/2)*.002, atol=1e-12)
+        loaded = SimplePath(deepcopy(self.path.record), self.cfg)
+        np.testing.assert_allclose(loaded.position(self.path.end/2), shifted, atol=1e-12)
+
     def test_saved_reference_roundtrip_and_retired_artifacts(self):
         self.path.set_corrections([0., self.path.end/2, self.path.end],
                                   [[-2.5, 0., 5.], [0., 2.5, 0.], [2.5, -5., -2.5]])

@@ -51,6 +51,18 @@ def sample_grid(plan, step_s, slow):
     return np.array(merged)/1e9
 
 
+def export_points(plan):
+    points = []
+    for t in sample_grid(plan, .01, 1.):
+        state = plan.sample(min(t, plan.duration))
+        points.append(dict(time_from_start=float(t), positions=state['q'].tolist(),
+                           velocities=state['dq'].tolist(), accelerations=state['ddq'].tolist()))
+    # Pin the known stopped endpoints rather than retaining floating-point spline noise.
+    for point, q in ((points[0], plan.joints[0]), (points[-1], plan.joints[-1])):
+        point.update(positions=q.tolist(), velocities=[0.]*6, accelerations=[0.]*6)
+    return dict(joint_names=[name.removeprefix('ur_') for name in plan.joint_names], points=points)
+
+
 def interpolation_audit(curve, plan, robot, order, slow, config):
     from scipy.spatial.transform import Rotation
     maximum = {'source_position_error_mm': 0., 'source_orientation_error_deg': 0.,
@@ -131,7 +143,14 @@ def export_plan(directory, output, *, mapping=None, target_names=None, step_s=.0
         raise ValueError('Require 0 < step_s <= 0.01 and slowdown >= 1')
     if output.exists():
         raise ValueError('Export output must be a new directory')
+    if ((directory/'cycle_parameters.json').exists() or
+            ((directory/'summary.json').exists() and not (directory/'planning_report.json').exists())):
+        from .cycle_export import export_cycle
+        return export_cycle(directory, output, mapping=mapping, target_names=target_names,
+                            step_s=step_s, slowdown=slowdown)
     report, request = read_json(directory/'planning_report.json'), read_json(directory/'request.json')
+    if 'cycle' in request:
+        raise ValueError('Cycle segments cannot be exported separately; use the full side directory')
     verify_fingerprints(report)
     verify_fingerprints(request)
     checker = None

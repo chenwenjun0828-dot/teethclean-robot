@@ -27,8 +27,9 @@ export function installPlanning(data, current, showPath) {
     if (angles.some((angle, i) => angle !== state.pose.pose_angles_deg[i]) ||
         $('offset-number').valueAsNumber !== state.pose.standoff_mm ||
         state.mode !== state.pose.planning_mode || $('region').value !== state.pose.region ||
-        state.pose.standoff_mm <= defaults.clearance_mm) return null;
+        ($('target-screen').checked ? state.pose.standoff_mm !== 0 : state.pose.standoff_mm <= defaults.clearance_mm)) return null;
     return {region: state.pose.region, planning_mode: state.mode, pose_angles_deg: angles,
+      target_screen: $('target-screen').checked,
       standoff_mm: state.pose.standoff_mm, speed_mm_s: $('trace-speed').valueAsNumber,
       transfer_speed_mm_s: $('transfer-speed').valueAsNumber,
       pose_spacing_mm: $('pose-spacing').valueAsNumber,
@@ -48,6 +49,7 @@ export function installPlanning(data, current, showPath) {
     const values = parameters(task?.parameters.check_mode);
     const valid = Boolean(values);
     $('check-reach').disabled = $('plan-full').disabled = busy || task?.state === 'running' || !valid;
+    if ($('target-screen').checked) $('check-reach').disabled = true;
     $('export-plan').disabled = busy || !valid;
     $('cancel-plan').disabled = task?.state !== 'running' || task.cancel_requested;
     const stale = Boolean(task && (!values || Object.keys(values).some(key =>
