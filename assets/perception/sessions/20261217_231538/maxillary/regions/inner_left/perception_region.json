@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "module": "perception",
+  "jaw": "maxillary",
+  "path_base": "manifest",
+  "region": "inner_left",
+  "units": {
+    "position": "m",
+    "source": "mm"
+  },
+  "inputs": {
+    "jaw": "maxillary",
+    "scan": "../../../../../../source_cad/teeth/maxillary_scan.ply",
+    "topology": "../../../../../maxillary/gingival_line_segments.obj",
+    "prediction": "../../../../../tooth_segmentation/crosstooth_maxillary"
+  },
+  "world_from_scan_m": [
+    [
+      -0.13445031986832676,
+      0.8771013979685887,
+      -0.4611032955519319,
+      0.4730270899856492
+    ],
+    [
+      -0.9903622602460412,
+      -0.13455502659876414,
+      0.03282587847047392,
+      -0.5406126903226878
+    ],
+    [
+      -0.03325214230176829,
+      0.46107275185002333,
+      0.886739089323229,
+      0.16609356006571874
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "files": {
+    "geometry.json": "047da19c760fa230e8aec4189d41e1324a10849a0c99213357aed5b9678e7b6d",
+    "geometry.npz": "325cdf88498f3eae21666ec00eef0d833e64b7ad4b86c88d8f4a445685485f0c",
+    "tooth_planes.json": "52bb3e5a29a47da4660a37b5a33335f3e0e9bd68efdcc008f1cce930bea98962",
+    "tooth_lookup.npz": "3458f9c92290b8a1505c2dfa52ba4d9212f1e5e310f19411a3373d1d0c510c74",
+    "region_mesh.npz": "5c23c29804aeb48a1883dc6792a6dc5f4d1387dca6819cc75c7bb9386646de00",
+    "continuous_gingival_line.json": "adae29b6932a083df445df12afd07ce2deb64c9d9812db5da246b92e71205711",
+    "continuous_gingival_line.npz": "8839c6f8e2ff5cb718155060666e156903090465d80adf56c5f79083a4af0fdf"
+  },
+  "artifact_paths": {
+    "region_mesh.npz": "../../shared/region_mesh.npz"
+  }
+}

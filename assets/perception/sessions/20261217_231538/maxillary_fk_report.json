@@ -1,0 +1,131 @@
+{
+  "robot": "UR7e",
+  "status": "nominal_model_only",
+  "robot_execution_allowed": false,
+  "factory_calibration_applied": false,
+  "translation_unit": "m",
+  "joint_positions_deg": [
+    99.7,
+    -71.22,
+    102.22,
+    -132.53,
+    306.23,
+    -165.3
+  ],
+  "joint_positions_rad": [
+    1.7400932642383466,
+    -1.2430234932703614,
+    1.7840755613886037,
+    -2.313084857668085,
+    5.344721768382236,
+    -2.885029253546627
+  ],
+  "sources": [
+    "https://github.com/UniversalRobots/Universal_Robots_ROS2_Description/blob/rolling/config/ur7e/default_kinematics.yaml",
+    "https://github.com/UniversalRobots/Universal_Robots_ROS2_Description/blob/rolling/urdf/ur_macro.xacro"
+  ],
+  "matrix_convention": "p_parent = R @ p_child + t",
+  "T_base_link_wrist3_nominal_m": [
+    [
+      -0.7917323299079736,
+      0.037031188280205185,
+      -0.609744707950014,
+      -0.2882803124550289
+    ],
+    [
+      0.0009842853175585087,
+      0.9982369194372236,
+      0.05934714698193574,
+      0.5459839933090996
+    ],
+    [
+      0.6108673742809526,
+      0.04638689218990466,
+      -0.7903728912811071,
+      0.3040827822824513
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "T_controller_base_wrist3_nominal_m": [
+    [
+      0.7917323299079736,
+      -0.03703118828020506,
+      0.609744707950014,
+      0.28828031245502894
+    ],
+    [
+      -0.0009842853175584117,
+      -0.9982369194372236,
+      -0.05934714698193566,
+      -0.5459839933090996
+    ],
+    [
+      0.6108673742809526,
+      0.04638689218990466,
+      -0.7903728912811071,
+      0.3040827822824513
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "T_controller_base_tool0_nominal_m": [
+    [
+      0.7917323299079737,
+      -0.037031188280205234,
+      0.6097447079500138,
+      0.28828031245502894
+    ],
+    [
+      -0.0009842853175586466,
+      -0.9982369194372236,
+      -0.05934714698193566,
+      -0.5459839933090996
+    ],
+    [
+      0.6108673742809524,
+      0.04638689218990452,
+      -0.7903728912811072,
+      0.3040827822824513
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "wrist_position_in_base_link_mm": [
+    -288.2803124550289,
+    545.9839933090997,
+    304.08278228245126
+  ],
+  "wrist_quaternion_xyzw_in_base_link": [
+    0.010045421045306166,
+    0.9460896020761332,
+    0.027939752994804567,
+    -0.32254135325882755
+  ],
+  "controller_tool0_pose_xyz_m_rotvec_rad": [
+    0.28828031245502894,
+    -0.5459839933090996,
+    0.3040827822824513,
+    2.920494378271717,
+    -0.031009320497561454,
+    0.9956564440465704
+  ],
+  "checks": [
+    "URDF FK agrees with independent standard DH FK within 1e-8",
+    "2pi joint wrapping invariant",
+    "proper orthonormal rotations"
+  ],
+  "note": "No active TCP offset applied. Controller base and ROS base_link differ by Rz(pi). Capture-time alignment depends on robot remaining stationary."
+}

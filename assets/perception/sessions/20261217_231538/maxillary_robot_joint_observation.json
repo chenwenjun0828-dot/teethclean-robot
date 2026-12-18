@@ -1,0 +1,31 @@
+{
+  "robot_model_reported": "UR7e",
+  "source": "user transcribed teach pendant joint positions",
+  "joint_names": [
+    "shoulder_pan_joint",
+    "shoulder_lift_joint",
+    "elbow_joint",
+    "wrist_1_joint",
+    "wrist_2_joint",
+    "wrist_3_joint"
+  ],
+  "joint_positions_deg": [
+    99.70,
+    -71.22,
+    102.22,
+    -132.53,
+    306.23,
+    -165.30
+  ],
+  "input_unit_status": "degrees supplied by user for the 2026-12-18 maxillary freeze",
+  "measurement_timestamp": null,
+  "capture_host_received_at_utc": "2026-12-18T12:04:37.372378+00:00",
+  "capture_time_alignment": "user supplied after registration; valid for capture only if robot remained stationary",
+  "camera_serial": "335122273144",
+  "registration_run": "outputs/perception/real/20261218_200307_633085",
+  "jaw": "maxillary",
+  "handeye_source": "config/ur7e_realsense_handeyecalibration_eye_on_hand_1217.yaml",
+  "target_parent_frame": "base_link",
+  "target_child_frame": "wrist_3_link",
+  "robot_execution_allowed": false
+}
