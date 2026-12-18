@@ -13,6 +13,7 @@ import numpy as np
 from .trajectory_contract import write_json, unique_json_object, quintic, evaluate, bernstein_bounds
 from .ros1_trajectory import fill_joint_trajectory
 from .standalone_keyboard import KeyboardControl
+from .standalone_plain import PlainPoints, allocate_output_dir
 from .moveit_alignment import ALIGNMENT_OPTIONS, MoveItAlignmentPlanner, alignment_worker
 
 
@@ -26,101 +27,8 @@ MOVEIT_POINT_FIELDS = {'positions', 'velocities', 'accelerations', 'time_from_st
 MOVEIT_TERMINAL_STATES = (2, 3, 4, 5, 8, 9)
 
 
-class MoveItPoints:
-    def __init__(self, payload):
-        if not isinstance(payload, dict) or set(payload) != {'joint_names', 'points'}:
-            raise ValueError('Expected plain joint_names/points JSON')
-        self.record = payload
-        self.names = payload['joint_names']
-        if (not isinstance(self.names, list) or len(self.names) != 6
-                or any(not isinstance(n, str) or not n.strip() for n in self.names)
-                or len(set(self.names)) != 6):
-            raise ValueError('Expected six unique joint names')
-        points = payload['points']
-        if (not isinstance(points, list) or len(points) < 2
-                or any(not isinstance(p, dict) or set(p) != MOVEIT_POINT_FIELDS for p in points)):
-            raise ValueError('Expected at least two points with exactly four joint/time fields')
-        self.times = np.asarray([p['time_from_start'] for p in points], float)
-        self.q, self.v, self.a = [np.asarray([p[k] for p in points], float)
-                                 for k in ('positions', 'velocities', 'accelerations')]
-        if (self.times.shape != (len(points),) or not np.isfinite(self.times).all()
-                or self.times[0] != 0 or np.any(self.times < 0) or np.any(self.times >= 2147483648)
-                or np.any(np.diff(np.rint(self.times*1e9).astype(np.int64)) < 1)
-                or any(x.shape != (len(points), 6) or not np.isfinite(x).all()
-                       for x in (self.q, self.v, self.a))
-                or not np.allclose(self.v[[0, -1]], 0, atol=1e-8)
-                or not np.allclose(self.a[[0, -1]], 0, atol=1e-8)):
-            raise ValueError('Invalid points, nanosecond clock or stopped endpoints')
-        self.duration = float(self.times[-1])
-
-    def sample(self, time_s):
-        if not np.isfinite(time_s) or not 0 <= time_s <= self.duration:
-            raise ValueError('Sample time must be within the trajectory duration')
-        i = int(np.clip(np.searchsorted(self.times, time_s, side='right')-1, 0, len(self.times)-2))
-        dt = self.times[i+1]-self.times[i]
-        c = quintic(self.q[i], self.q[i+1], self.v[i], self.v[i+1], self.a[i], self.a[i+1], dt)
-        return evaluate(c, (time_s-self.times[i])/dt, dt)
-
-    def resampled(self, count):
-        if count is None:
-            return self
-        if isinstance(count, bool) or not isinstance(count, int) or count < 2:
-            raise ValueError('sample_points must be an integer of at least 2')
-        if count-1 > round(self.duration*1e9):
-            raise ValueError('sample_points exceeds the nanosecond clock resolution')
-        times = np.rint(np.linspace(0., self.duration, count)*1e9)/1e9
-        points = []
-        for t in times[1:-1]:
-            q, v, a = self.sample(float(t))
-            points.append(dict(positions=q.tolist(), velocities=v.tolist(),
-                               accelerations=a.tolist(), time_from_start=float(t)))
-        return MoveItPoints(dict(joint_names=list(self.names), points=[
-            copy.deepcopy(self.record['points'][0]), *points,
-            copy.deepcopy(self.record['points'][-1])]))
-
-    def retimed(self, factor):
-        if isinstance(factor, bool) or not np.isfinite(factor) or factor <= 0:
-            raise ValueError('speed_factor must be finite and positive')
-        if factor == 1.:
-            return self
-        payload = copy.deepcopy(self.record)
-        with np.errstate(over='raise', invalid='raise'):
-            try:
-                for p, t, v, a in zip(payload['points'], self.times, self.v, self.a):
-                    scaled = t/factor
-                    if not np.isfinite(scaled) or scaled >= 2147483648:
-                        raise ValueError('Scaled clock exceeds ROS Duration range')
-                    p.update(time_from_start=round(scaled*1e9)/1e9,
-                             velocities=(v*factor).tolist(), accelerations=(a*factor*factor).tolist())
-            except FloatingPointError as error:
-                raise ValueError('Scaled derivatives are not finite') from error
-        return MoveItPoints(payload)
-
-    def speed_audit(self, limits):
-        audit, blockers = {}, []
-        for key, derivative in (('velocity', 1), ('acceleration', 2)):
-            value = limits.get(key)
-            if (not isinstance(value, list) or len(value) != 6 or any(
-                    isinstance(x, bool) or not isinstance(x, (int, float)) or not np.isfinite(x) or x <= 0
-                    for x in value)):
-                blockers.append('missing_joint_'+key+'_limits')
-        if blockers:
-            return {'passed': False, 'blockers': blockers}
-        bounds = {key: np.zeros(6) for key in ('velocity', 'acceleration')}
-        with np.errstate(over='raise', invalid='raise', divide='raise'):
-            for i, dt in enumerate(np.diff(self.times)):
-                c = quintic(self.q[i], self.q[i+1], self.v[i], self.v[i+1], self.a[i], self.a[i+1], dt)
-                for key, derivative in (('velocity', 1), ('acceleration', 2)):
-                    low, high = bernstein_bounds(c, derivative, dt)
-                    bounds[key] = np.maximum(bounds[key], np.maximum(abs(low), abs(high)))
-        for key, bound in bounds.items():
-            if not np.isfinite(bound).all():
-                raise ValueError('Nonfinite continuous speed bounds')
-            audit[key+'_bound'] = bound.tolist()
-            blockers += ['joint_'+key+'_exceeded.'+self.names[i]
-                         for i in range(6) if bound[i] > limits[key][i]]
-        return dict(audit, passed=not blockers, blockers=blockers, limits=limits,
-                    method='quintic_bernstein_conservative_bounds')
+class MoveItPoints(PlainPoints):
+    pass
 
 
 def moveit_limits(names, settings, urdf):
@@ -364,10 +272,8 @@ def moveit_operation(command, trajectory, output=None, *, speed_factor=1., sampl
             report['blockers'] = audit['blockers']
         report.update(status='blocked' if report['blockers'] else 'offline_checks_passed', speed_limit_audit=audit)
         return report
-    if output is None:
-        raise ValueError('check/execute requires --out')
-    output = Path(output)
-    output.mkdir(parents=True, exist_ok=False)
+    output = allocate_output_dir(output, command)
+    report['output_dir'] = str(output.resolve())
     backend, attempted, planning_cancel = None, False, None
 
     def check_operator():
@@ -585,7 +491,8 @@ def moveit_main(argv=None):
                 **({'nargs': 6, 'type': float} if key.endswith('_limits')
                    else {'type': float} if isinstance(default, float) else {}))
         if name != 'inspect':
-            command.add_argument('--out', required=True)
+            command.add_argument('--out',
+                help='Output directory; omitted or existing: auto-creates a unique directory')
         if name == 'execute':
             command.add_argument('--keyboard', action='store_true')
     args = parser.parse_args(argv)

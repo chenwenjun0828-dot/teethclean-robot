@@ -1,0 +1,52 @@
+{
+  "matrix_convention": "p_parent = R @ p_child + t",
+  "translation_unit": "m",
+  "calibrations": [
+    {
+      "label": "1217",
+      "source": "config/ur7e_realsense_handeyecalibration_eye_on_hand_1217.yaml",
+      "source_sha256": "2135cab4d0922a8375f9ababf57a39ea3c42bd16da791202d9626cd3d7555987",
+      "parameters": {
+        "eye_on_hand": true,
+        "freehand_robot_movement": false,
+        "move_group": "manipulator",
+        "move_group_namespace": "/",
+        "namespace": "/ur7e_realsense_handeyecalibration_eye_on_hand/",
+        "robot_base_frame": "base_link",
+        "robot_effector_frame": "wrist_3_link",
+        "tracking_base_frame": "camera_color_frame",
+        "tracking_marker_frame": "aruco_marker_frame"
+      },
+      "quaternion_order": "xyzw",
+      "quaternion_norm": 1.0,
+      "T_wrist3_camera_color_frame_m": [
+        [
+          -0.022372859044412552,
+          -0.9996944172173885,
+          0.010513199444752494,
+          0.07102795075208644
+        ],
+        [
+          0.9997473540672244,
+          -0.02239433230186738,
+          -0.0019292268756096785,
+          -0.009051942427646025
+        ],
+        [
+          0.002164073419014336,
+          0.010467381006719609,
+          0.9999428737288433,
+          0.01709040772949741
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "usable_as_T_base_camera": false,
+      "note": "2026-12-17 easy_handeye result supplied as ur7e_realsense_handeyecalibration_eye_on_hand_1217.yaml. Numeric values interpreted as color optical to wrist_3, same convention as label 30. Original YAML not modified."
+    }
+  ]
+}

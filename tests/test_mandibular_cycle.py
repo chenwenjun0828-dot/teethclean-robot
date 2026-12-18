@@ -198,6 +198,7 @@ class CycleExport(unittest.TestCase):
                 folder.mkdir(parents=True)
                 cfg = asdict(region_config(params,region))
                 session = dict(region=region, jaw='mandibular', session_id='mock', robot_execution_allowed=True,
+                               opposing_jaw_measured=True,
                                camera_frame_status='live_tf_verified', jaw_transforms_world_m={}, T_world_controller_base_m=[])
                 write_json(folder/'request.json', dict(perception_session=session, region=region, config=cfg,
                            sweep_options=dict(fixed_roll_deg=row['pose_angles_deg'][2]), scene='mock', robot_model='mock',
@@ -222,6 +223,10 @@ class CycleExport(unittest.TestCase):
             self.assertFalse(report['hardware_execution_ready'])
             path = root/'bundle'/'trajectory.json'
             curve, _, _ = load_bundle(path)
+            from pipeline.real_robot.delivery import pack_one
+            package = root/'paired'
+            packed = pack_one(path, package, 'outer', curve, False)
+            self.assertEqual(packed['sha256'], sha256(package/'outer'/'trajectory.json'))
             pack_standalone(path, None, root/'plain', format='plain', backend='moveit')
             plain = MoveItPoints(read_json(root/'plain'/'trajectory.json'))
             for key in ('times','q','v','a'):

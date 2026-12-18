@@ -1,0 +1,23 @@
+{
+  "config": {
+    "session": "assets/perception/sessions/20261217_231538",
+    "tcp_flange_mm": [
+      -7.53,
+      -0.94,
+      229.35
+    ],
+    "region_params": "config/mandibular_regions.json",
+    "speed_mm_s": 1.0,
+    "transfer_speed_mm_s": 150.0
+  },
+  "source": {
+    "path": "/home/wqy/ros1/teethclean-robot/config/mandibular_1217.json",
+    "sha256": "85231e990b8d81d078ac5fb647b6e6608f23ca218a8f424ff710f166e27c0cc4"
+  },
+  "regions": {
+    "path": "/home/wqy/ros1/teethclean-robot/config/mandibular_regions.json",
+    "sha256": "f1d0fd5deaea4b6417a8eec4b6720772d66992e9202b877f96996ec5891e259b"
+  },
+  "simulation_only": true,
+  "hardware_execution_ready": false
+}

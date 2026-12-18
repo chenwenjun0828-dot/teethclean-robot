@@ -35,6 +35,7 @@ class Check:
 
 class CollisionChecker:
     mode = 'full'
+    checked_jaws = ('mandibular', 'maxillary')
 
     def __init__(self, robot, jaw_transforms=None, scan_paths=None, contact_policy=None, *, jaw_cache=None):
         self.robot = robot; self.model = robot.model
@@ -49,7 +50,7 @@ class CollisionChecker:
         self.dental_transforms = {}
         self.contact_surfaces = {}
         jaw_manifest = {}
-        for jaw in ('mandibular', 'maxillary'):
+        for jaw in self.checked_jaws:
             scan = (scan_paths or {}).get(jaw, Inputs.defaults(jaw).scan)
             mesh = o3d.io.read_triangle_mesh(str(scan))
             transform = (jaw_transforms or {}).get(jaw, body_transform(robot.model, robot.data, jaw))
@@ -334,6 +335,18 @@ class CollisionChecker:
             if not check.valid:
                 return Check(False, minimum, check.pair, working_minimum, contact_verified)
         return Check(True, minimum, '', working_minimum, contact_verified)
+
+
+class MandibularDiagnosticChecker(CollisionChecker):
+    """Measured lower jaw and self only; never a full execution checker."""
+    mode = 'mandibular_diagnostic'
+    checked_jaws = ('mandibular',)
+
+    def __init__(self, robot, jaw_transforms):
+        if set(jaw_transforms) != {'mandibular'}:
+            raise ValueError('Expected one measured mandibular transform')
+        super().__init__(robot, jaw_transforms)
+        self.model.geom('dental_maxillary_visual').rgba[3] = 0.
 
 
 class SelfCollisionChecker(CollisionChecker):

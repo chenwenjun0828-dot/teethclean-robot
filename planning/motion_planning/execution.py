@@ -177,8 +177,10 @@ def load_verified(directory, *, jaw_opening_deg=None):
         model, data = create_simulation(**simulation_options)
     else:
         from planning.session import rebuild_session_simulation
-        _, model, data, _, _, _ = rebuild_session_simulation(
+        _, model, data, _, _, rebuilt = rebuild_session_simulation(
             session_info, robot_mount_position_m=report['robot_mount_position_m'])
+        if rebuilt['opposing_jaw_measured'] is not True:
+            raise ValueError('Execution requires both measured jaws in the session')
     mount = model.body('robot_mount').id
     if (not np.allclose(model.body_pos[mount], report['robot_mount_position_m'], atol=1e-10)
             or not np.allclose(model.body_quat[mount], report['robot_mount_quaternion'], atol=1e-10)):

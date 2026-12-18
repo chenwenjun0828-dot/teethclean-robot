@@ -5,6 +5,7 @@ import tempfile
 import numpy as np
 
 from .moveit_runtime import MoveItPoints
+from .cycle_rates import refine_rates
 from .ros_export import export_plan, export_points, source_gates
 from .trajectory_contract import (UR_JOINTS, JointTrajectory, execution_blockers, joint_order,
                                   load_bundle, read_json, sha256, write_json)
@@ -105,7 +106,7 @@ def combine_records(records):
     return curve
 
 
-def export_verified_segments(root, folders, output, options):
+def export_verified_segments(root, folders, output, options, *, independent=None):
     """Only independently authorized standard plans can reach the protected bundle."""
     from planning.config import Config
     from planning.infrastructure.audit import audit_motion
@@ -116,15 +117,19 @@ def export_verified_segments(root, folders, output, options):
     from control.position import execute
 
     params = read_json(root/'cycle_parameters.json')
+    if independent is not None and (len(folders) != 1 or folders[0].name != independent
+                                     or independent not in params['regions']):
+        raise ValueError('Expected one complete independent region')
     records, reports, plans = [], [], []
     evidence = {name: read_json(root/name) for name in ('summary.json','cycle_parameters.json')}
     with tempfile.TemporaryDirectory(prefix='cycle_audit_') as tmp:
         for folder in folders:
-            region = folder.parent.name
+            region = independent or folder.parent.name
             request = read_json(folder/'request.json')
             session = request['perception_session']
             rebuilt = rebuild_session_simulation(session)[-1]
-            if (rebuilt['robot_execution_allowed'] is not True or rebuilt['camera_frame_status'] != 'live_tf_verified'
+            if (rebuilt.get('opposing_jaw_measured') is not True or rebuilt['robot_execution_allowed'] is not True
+                    or rebuilt['camera_frame_status'] != 'live_tf_verified'
                     or rebuilt['region'] != region or rebuilt['jaw'] != 'mandibular'):
                 raise ValueError('Rebuilt source does not authorize robot execution')
             scene, state, plan, collision = load_verified(folder)
@@ -147,9 +152,11 @@ def export_verified_segments(root, folders, output, options):
             stage = Path(tmp)/region
             export_plan(folder, stage, **options)
             segment, report, manifest = load_bundle(stage/'trajectory.json')
-            item = evidence['summary.json']['segments'][len(records)]
-            if (manifest['snapshots']['request.json'] != item['request_sha256'] or
-                    manifest['snapshots']['planning_report.json'] != item['report_sha256']):
+            item = evidence['summary.json']['segments'][len(records)] if independent is None else None
+            if (manifest['snapshots']['request.json'] != sha256(folder/'request.json')
+                    or manifest['snapshots']['planning_report.json'] != sha256(folder/'planning_report.json')
+                    or (item is not None and (manifest['snapshots']['request.json'] != item['request_sha256']
+                        or manifest['snapshots']['planning_report.json'] != item['report_sha256']))):
                 raise ValueError('Segment changed during export')
             if (execution_blockers(segment, report) or not report['trace_audit']['passed']
                     or (report['transfer_audit'] and not report['transfer_audit']['passed'])):
@@ -160,10 +167,19 @@ def export_verified_segments(root, folders, output, options):
             evidence[region+'_source_manifest.json'] = manifest
             records.append(segment.record)
             reports.append(report)
-        validate_cycle(plans, checker.robot, inner=params['side']=='inner')
-        curve = combine_records(records)
+        if independent is None:
+            validate_cycle(plans, checker.robot, inner=params['side']=='inner')
+            curve = combine_records(records)
+        else:
+            from planning.motion_planning.diagnostic_replay import check_chain
+            check_chain(plans, checker.robot)
+            curve = JointTrajectory(records[0])
+            if np.max(np.diff(np.rint(curve.times*1e9))) > 10_000_000:
+                raise ValueError('Controller interval exceeds 10 ms')
         order = joint_order(checker.robot.joint_names, curve.record['mapping'], curve.names)
         inverse = np.argsort(order)
+        limits = dict(velocity=[cfg.joint_speed_rad_s]*6, acceleration=[cfg.joint_accel_rad_s2]*6)
+        curve, rate_audit = refine_rates(curve, limits, checker.robot, inverse)
         phases = [curve.sample((a+b)/2)[4] for a,b in zip(curve.times, curve.times[1:])]
         controller = Trajectory(curve.times, curve.q[:,inverse], phases, np.zeros(len(phases),int),
                                 checker.robot.joint_names, np.asarray(curve.coefficients)[:,:,inverse])
@@ -187,6 +203,7 @@ def export_verified_segments(root, folders, output, options):
     result = dict(schema=1, source=source, load_verified_passed=True, hardware_execution_ready=False,
                   trajectory_sha256=sha256(output/'trajectory.json'), manifest_sha256=sha256(output/'source_manifest.json'),
                   points=len(curve.times), duration_s=curve.duration, ros_motion_audit=motion, dynamics=dynamics,
+                  rate_audit=rate_audit,
                   interpolation_audit=dict(passed=all(r['interpolation_audit']['passed'] for r in reports),
                                            segments=[r['interpolation_audit'] for r in reports]))
     result['execution_blockers'] = execution_blockers(curve, result)

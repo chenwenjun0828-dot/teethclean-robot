@@ -1,5 +1,8 @@
 # 交互式洁治器姿态查看器
 
+1217 八路径单窗口预览：`python -m planning.visualization.inner_preview --diagnostic inner --root outputs/mandibular_1217_local --speed 5 --distance 1.2`。
+`inner` 可换为 `outer` 或[六个单区名](../../pipeline/real_robot/README.md)。沿用旧 `--segments` 的地面、扫掠曲线、TCP 标记和相机设置；仅显示本批实测下颌，不使用旧批次上颌。
+
 内侧三区单次连续扫掠：`python -m planning.visualization.inner_preview --segments --root outputs/inner_continuous_1217 --speed 5 --distance 1.2`。
 顺序为右后牙、前牙、左后牙。只回放已保存的非接触参考轨迹，`--distance 0.18` 可看近景。生成方式见[开发工具](../tools/README.md)。
 

@@ -72,19 +72,27 @@ def profile(region, s, base_mm=1.):
     return delta, height+(base_mm-1.)*(1.-fraction)**2/(1.-ratio*fraction)
 
 
-def target(path, world, cfg, angles, s):
-    delta, height = profile(cfg.region, s, cfg.standoff_mm)
+def profile_1217(region, s, base_mm=1.):
+    delta, height = profile(region, s, base_mm)
+    if region == 'inner_left':
+        x = s*1000
+        delta = delta + [5*np.exp(-((x-40)/3)**4), 5*np.exp(-((x-8.8)/3)**4), 0.]
+    return delta, height
+
+
+def target(path, world, cfg, angles, s, offsets=profile):
+    delta, height = offsets(cfg.region, s, cfg.standoff_mm)
     local = copy(cfg)
     local.tilt_deg, local.tilt_azimuth_deg, flip = angles+delta
     local.standoff_mm = height
     return pose_at(path.evaluate(s), None, path.normal(s), flip, world, local)
 
 
-def solve(path, world, cfg, angles, robot, checker):
+def solve(path, world, cfg, angles, robot, checker, offsets=profile):
     parameters = path.samples(cfg.pose_spacing_mm*.001)
     joints = []
     for s in parameters:
-        tcp = target(path, world, cfg, angles, s)
+        tcp = target(path, world, cfg, angles, s, offsets)
         seed = joints[-1] if joints else robot.home
         candidates = robot.solutions(tcp, seed)
         if not candidates or (joints and max(abs(candidates[0]-seed)) > cfg.joint_step_rad):

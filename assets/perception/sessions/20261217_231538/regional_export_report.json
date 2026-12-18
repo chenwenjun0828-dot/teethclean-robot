@@ -1,0 +1,41 @@
+{
+  "mandibular": {
+    "frame": "controller_base",
+    "units": "m",
+    "status": "nominal_kinematics",
+    "robot_execution_allowed": false,
+    "cross_region_connections": false,
+    "regions": {
+      "outer_left": {
+        "directory": "mandibular/regions/outer_left",
+        "points": 416,
+        "retained_length_mm": 44.59988146160928
+      },
+      "outer_front": {
+        "directory": "mandibular/regions/outer_front",
+        "points": 430,
+        "retained_length_mm": 52.58675020560314
+      },
+      "outer_right": {
+        "directory": "mandibular/regions/outer_right",
+        "points": 479,
+        "retained_length_mm": 60.78347209814343
+      },
+      "inner_right": {
+        "directory": "mandibular/regions/inner_right",
+        "points": 416,
+        "retained_length_mm": 53.40664627564114
+      },
+      "inner_front": {
+        "directory": "mandibular/regions/inner_front",
+        "points": 553,
+        "retained_length_mm": 57.3295964980389
+      },
+      "inner_left": {
+        "directory": "mandibular/regions/inner_left",
+        "points": 417,
+        "retained_length_mm": 47.39214503064282
+      }
+    }
+  }
+}

@@ -64,11 +64,11 @@ def apply_dental_transforms(model, data, jaw_transforms_m):
 
 def create_simulation(model_path: Path = DENTAL_MODEL_PATH, mouth_settings=None,
                       jaw_settings=None, robot_mount_position_m=None,
-                      tooth_transforms_m=None):
+                      tooth_transforms_m=None, *, model_spec=None):
     path = Path(model_path).resolve()
     if not path.is_file():
         raise FileNotFoundError(f'MuJoCo model not found: {path}')
-    model = mujoco.MjModel.from_xml_path(str(path))
+    model = mujoco.MjModel.from_xml_path(str(path)) if model_spec is None else model_spec.compile()
     data = mujoco.MjData(model)
     home_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_KEY, 'home')
     if home_id < 0:

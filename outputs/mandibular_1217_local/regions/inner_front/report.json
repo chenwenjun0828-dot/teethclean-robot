@@ -1,0 +1,752 @@
+{
+  "region": "inner_front",
+  "simulation_only": true,
+  "hardware_execution_ready": false,
+  "robot_execution_allowed": false,
+  "status": "planned",
+  "collision_scope": "robot_self_and_mandibular",
+  "sources": {
+    "scene": {
+      "path": "/home/wqy/ros1/teethclean-robot/assets/simulation/scene_ur7e_dental.xml",
+      "sha256": "441273c4c30c4aa0026a3c60c99f0a159f39df953027b75afed33a715708fe07"
+    },
+    "robot_model": {
+      "path": "/home/wqy/ros1/teethclean-robot/assets/simulation/robot/ur7e_with_tool.xml",
+      "sha256": "acf1b5424adfe5d41e7c2614d31038557db0115617e41053782ead637ed72594"
+    },
+    "oral_settings": {
+      "path": "/home/wqy/ros1/teethclean-robot/config/oral_settings.py",
+      "sha256": "2de0ce216746382afecdbd09fc0c2cdf22ce07e548b7f06a12ac74b458889803"
+    },
+    "tool": {
+      "path": "/home/wqy/ros1/teethclean-robot/assets/simulation/robot/assets/end_scaler.stl",
+      "sha256": "69ba7b70332c8119e575f08a41a6e1653957de005b36eebc46e9770797ace7a9"
+    }
+  },
+  "parameters": {
+    "pose_angles_deg": [
+      -136.25,
+      -81.25,
+      8.75
+    ],
+    "standoff_mm": 1.0
+  },
+  "segments": {
+    "independent": {
+      "plan": {
+        "path": "/home/wqy/ros1/teethclean-robot/outputs/mandibular_1217_local/regions/inner_front/independent.diagnostic.npz",
+        "sha256": "37738ea85f44a2e689d904e12b24c1525743365292f5b8ebef6a184047e0eb24"
+      },
+      "audit": {
+        "passed": true,
+        "actual_time_interpolant": true,
+        "samples": 20639,
+        "collision_checked": true,
+        "minimum_clearance_mm": 0.11913691745605975,
+        "max_trace_tcp_speed_mm_s": 0.7834553587313978,
+        "max_tcp_angular_speed_deg_s": 7.319043350579522,
+        "max_free_tcp_speed_mm_s": 51.15789632980106,
+        "sweep_max_joint_step_rad": 0.002,
+        "arm_posture_audit": {
+          "mode": "any",
+          "verified": false,
+          "samples": 0,
+          "minimum_elbow_height_margin_mm": null,
+          "height_reference": "against gravity; above both shoulder and first wrist joint",
+          "verification_scope": "sampled actual time interpolant",
+          "sweep_step_rad": 0.002,
+          "minimum_height_time_s": null
+        },
+        "joint_motion_audit": {
+          "enabled": false
+        },
+        "speed_profile": {
+          "mode": "local",
+          "solver": "TOPPRA/ECOS",
+          "path_length_mm": 54.54900192636625,
+          "minimum_certified_trace_duration_s": 74.28218996404685,
+          "trace_duration_s": 74.28218996404685,
+          "rate_bounds_method": "Bernstein bounds on fixed Q(u) composed with C2 scalar clock"
+        },
+        "max_error_mm_deg": [
+          0.002758546574908503,
+          0.05934428006437571
+        ],
+        "normal_offset_mm": [
+          1.0047446189859839,
+          4.205002288158597
+        ],
+        "max_abs_adjustment_deg": [
+          19.818727183297597,
+          19.847810647907863,
+          4.051006328243858
+        ],
+        "collision_scope": "mandibular_diagnostic",
+        "trace_nodes": 2055
+      },
+      "duration_s": 112.58156919191082
+    },
+    "cycle": {
+      "plan": {
+        "path": "/home/wqy/ros1/teethclean-robot/outputs/mandibular_1217_local/regions/inner_front/cycle.diagnostic.npz",
+        "sha256": "741970795fda84c04d300c552d1a5ef8fe99493936199e289ced340c2a1cf0e1"
+      },
+      "audit": {
+        "passed": true,
+        "actual_time_interpolant": true,
+        "samples": 19691,
+        "collision_checked": true,
+        "minimum_clearance_mm": 0.11913691745605975,
+        "max_trace_tcp_speed_mm_s": 0.7834553587313978,
+        "max_tcp_angular_speed_deg_s": 4.503175247067833,
+        "max_free_tcp_speed_mm_s": 51.15789632980106,
+        "sweep_max_joint_step_rad": 0.002,
+        "arm_posture_audit": {
+          "mode": "any",
+          "verified": false,
+          "samples": 0,
+          "minimum_elbow_height_margin_mm": null,
+          "height_reference": "against gravity; above both shoulder and first wrist joint",
+          "verification_scope": "sampled actual time interpolant",
+          "sweep_step_rad": 0.002,
+          "minimum_height_time_s": null
+        },
+        "joint_motion_audit": {
+          "enabled": false
+        },
+        "speed_profile": {
+          "mode": "local",
+          "solver": "TOPPRA/ECOS",
+          "path_length_mm": 54.54900192636625,
+          "minimum_certified_trace_duration_s": 74.28218996404685,
+          "trace_duration_s": 74.28218996404685,
+          "rate_bounds_method": "Bernstein bounds on fixed Q(u) composed with C2 scalar clock"
+        },
+        "max_error_mm_deg": [
+          0.002758546574908503,
+          0.05934428006437571
+        ],
+        "normal_offset_mm": [
+          1.0047446189859839,
+          4.205002288158597
+        ],
+        "max_abs_adjustment_deg": [
+          19.818727183297597,
+          19.847810647907863,
+          4.051006328243858
+        ],
+        "collision_scope": "mandibular_diagnostic",
+        "trace_nodes": 2055
+      },
+      "duration_s": 103.77493051602173
+    }
+  },
+  "session": {
+    "source": "wyh_session",
+    "session_id": "20261217_231538",
+    "session_root": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538",
+    "manifest_file": {
+      "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/planning_input_manifest.json",
+      "sha256": "0d8c63ef43d4de613f0cf89167f729442360da498fb95ee72299169078f768a8"
+    },
+    "jaw": "mandibular",
+    "region": "inner_front",
+    "published_jaws": [
+      "mandibular"
+    ],
+    "opposing_jaw_measured": false,
+    "coordinate_frame": "controller_base",
+    "position_unit": "m",
+    "frame_adapter_version": "ur_base_to_controller_base_rz_pi_v1",
+    "camera_frame": "color_optical",
+    "camera_frame_version": "session_published_optical_chain_v1",
+    "camera_frame_status": "published_optical_chain_live_tf_unverified",
+    "T_ur_base_controller_base_m": [
+      [
+        -1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        -1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "T_world_controller_base_m": [
+      [
+        0.0,
+        -1.0000000000000002,
+        0.0,
+        0.6959828478597841
+      ],
+      [
+        1.0000000000000002,
+        0.0,
+        0.0,
+        -0.9912957693238451
+      ],
+      [
+        0.0,
+        0.0,
+        1.0000000000000002,
+        0.77
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "robot_joint_names": [
+      "shoulder_pan_joint",
+      "shoulder_lift_joint",
+      "elbow_joint",
+      "wrist_1_joint",
+      "wrist_2_joint",
+      "wrist_3_joint"
+    ],
+    "robot_joint_positions_rad": [
+      1.7448056532187313,
+      -1.160643952576229,
+      1.801528853908547,
+      -2.3420573232511908,
+      5.3511794866146145,
+      -2.869146757353478
+    ],
+    "robot_joint_pose_source": "user transcribed teach pendant joint positions",
+    "jaw_scan_transforms_controller_base_m": {
+      "mandibular": [
+        [
+          -0.16807447779513668,
+          0.5854093043547789,
+          -0.7931247797722286,
+          0.47281674471060475
+        ],
+        [
+          -0.9857575710208237,
+          -0.1044978285049403,
+          0.13176575811977198,
+          -0.5381132550130977
+        ],
+        [
+          -0.005742916420980987,
+          0.8039752174119585,
+          0.5946350718704505,
+          0.1395673803374836
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    },
+    "jaw_scan_transforms_published_controller_base_m": {
+      "mandibular": [
+        [
+          -0.16807447779513668,
+          0.5854093043547789,
+          -0.7931247797722286,
+          0.47281674471060475
+        ],
+        [
+          -0.9857575710208237,
+          -0.1044978285049403,
+          0.13176575811977198,
+          -0.5381132550130977
+        ],
+        [
+          -0.005742916420980987,
+          0.8039752174119585,
+          0.5946350718704505,
+          0.1395673803374836
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    },
+    "jaw_scan_transform_chain_m": {
+      "mandibular": [
+        [
+          -0.16807447779513673,
+          0.5854093043547789,
+          -0.7931247797722287,
+          0.47281674471060475
+        ],
+        [
+          -0.9857575710208236,
+          -0.10449782850494027,
+          0.13176575811977204,
+          -0.5381132550130977
+        ],
+        [
+          -0.0057429164209810285,
+          0.803975217411959,
+          0.5946350718704505,
+          0.1395673803374836
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    },
+    "jaw_effective_transform_chain_m": {
+      "mandibular": {
+        "controller_base_from_wrist3": [
+          [
+            0.7947968821641292,
+            -0.04382349655764099,
+            0.6052911838542191,
+            0.2924577330310828
+          ],
+          [
+            -0.05538093898299938,
+            -0.9984652054905325,
+            0.00043014196508409753,
+            -0.5507758009244746
+          ],
+          [
+            0.6043433359436845,
+            -0.03386346961271469,
+            -0.7960040186621222,
+            0.2514319003595238
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "wrist3_from_color_optical": [
+          [
+            -0.022372859044412552,
+            -0.9996944172173885,
+            0.010513199444752494,
+            0.07102795075208644
+          ],
+          [
+            0.9997473540672244,
+            -0.02239433230186738,
+            -0.0019292268756096785,
+            -0.009051942427646025
+          ],
+          [
+            0.002164073419014336,
+            0.010467381006719609,
+            0.9999428737288433,
+            0.01709040772949741
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "color_optical_from_depth_optical": [
+          [
+            0.9999688267707825,
+            -8.76229751156643e-05,
+            0.007893270812928677,
+            -8.415490810875781e-06
+          ],
+          [
+            9.411187784280628e-05,
+            0.9999996423721313,
+            -0.0008217127178795636,
+            9.505017260380555e-06
+          ],
+          [
+            -0.007893195375800133,
+            0.0008224299526773393,
+            0.9999685287475586,
+            9.999999747378752e-06
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "depth_optical_from_scan": [
+          [
+            0.9939547086253517,
+            0.031501300816561315,
+            -0.10517464166022916,
+            -0.008824430961647353
+          ],
+          [
+            0.05903651729903852,
+            -0.9610248661782761,
+            0.2700849796123951,
+            -0.0018050781785918554
+          ],
+          [
+            -0.09256741773806512,
+            -0.2746613817665158,
+            -0.9570749179345442,
+            0.1811036289975548
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ]
+      }
+    },
+    "jaw_published_transform_chain_m": {
+      "mandibular": {
+        "controller_base_from_wrist3": [
+          [
+            0.7947968821641292,
+            -0.04382349655764099,
+            0.6052911838542191,
+            0.2924577330310828
+          ],
+          [
+            -0.05538093898299938,
+            -0.9984652054905325,
+            0.00043014196508409753,
+            -0.5507758009244746
+          ],
+          [
+            0.6043433359436845,
+            -0.03386346961271469,
+            -0.7960040186621222,
+            0.2514319003595238
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "wrist3_from_color_optical": [
+          [
+            -0.022372859044412552,
+            -0.9996944172173885,
+            0.010513199444752494,
+            0.07102795075208644
+          ],
+          [
+            0.9997473540672244,
+            -0.02239433230186738,
+            -0.0019292268756096785,
+            -0.009051942427646025
+          ],
+          [
+            0.002164073419014336,
+            0.010467381006719609,
+            0.9999428737288433,
+            0.01709040772949741
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "color_optical_from_depth_optical": [
+          [
+            0.9999688267707825,
+            -8.76229751156643e-05,
+            0.007893270812928677,
+            -8.415490810875781e-06
+          ],
+          [
+            9.411187784280628e-05,
+            0.9999996423721313,
+            -0.0008217127178795636,
+            9.505017260380555e-06
+          ],
+          [
+            -0.007893195375800133,
+            0.0008224299526773393,
+            0.9999685287475586,
+            9.999999747378752e-06
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "depth_optical_from_scan": [
+          [
+            0.9939547086253517,
+            0.031501300816561315,
+            -0.10517464166022916,
+            -0.008824430961647353
+          ],
+          [
+            0.05903651729903852,
+            -0.9610248661782761,
+            0.2700849796123951,
+            -0.0018050781785918554
+          ],
+          [
+            -0.09256741773806512,
+            -0.2746613817665158,
+            -0.9570749179345442,
+            0.1811036289975548
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ]
+      }
+    },
+    "source_files": {
+      "handeye_1217.yaml": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/calibration/ur7e_d405/20261217/handeye_1217.yaml",
+        "sha256": "2135cab4d0922a8375f9ababf57a39ea3c42bd16da791202d9626cd3d7555987"
+      },
+      "handeye_inventory.json": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/calibration/ur7e_d405/20261217/handeye_inventory.json",
+        "sha256": "49cf301e76e4b4ae19cd35a5de64ea4f4e345bbbb1d1fae6753308afabbcfdd1"
+      },
+      "camera_extrinsics.json": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/calibration/ur7e_d405/20261217/camera_extrinsics.json",
+        "sha256": "4f946e74ffe2e24ea0d41196c464a8cd7bccee0ea822234205fb50a7aad974ff"
+      },
+      "robot_joint_observation.json": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/robot_joint_observation.json",
+        "sha256": "d1075e946a3208c8fc3535529169e8cf357883964dff86e288b0b642584ab616"
+      },
+      "fk_report.json": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/fk_report.json",
+        "sha256": "8d106aa2a4843c6fea1aec57879dde81c2b128a649cb84ec1b0a809eb6156404"
+      },
+      "T_base_link_depth_optical_nominal_m": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/transforms/T_base_link_depth_optical_nominal_m.npy",
+        "sha256": "b74f06d4872dac746ab08d9297d832951fa50c266ee64d49878ffad0ae306e24"
+      },
+      "T_base_link_wrist3_nominal_m": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/transforms/T_base_link_wrist3_nominal_m.npy",
+        "sha256": "5ba363dcfeeb319f3f10d5161f34717e6ead5e3fcc813323fb4ed50bda734633"
+      },
+      "T_color_optical_depth_optical_m": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/transforms/T_color_optical_depth_optical_m.npy",
+        "sha256": "46abf36104a8d8f4bf680014012c9bab8f07a5c52fa5a73a2845990a536aa674"
+      },
+      "T_controller_base_depth_optical_nominal_m": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/transforms/T_controller_base_depth_optical_nominal_m.npy",
+        "sha256": "0327647c51420ad68ab46cfaa9ac73e830db1f45b5f11a544fda66004f8f293d"
+      },
+      "T_controller_base_wrist3_nominal_m": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/transforms/T_controller_base_wrist3_nominal_m.npy",
+        "sha256": "c6ce7dc978a8df4f1689a7a0f188e3710815c0bf78f31f9690befca0e9b4c7dc"
+      },
+      "T_wrist3_color_optical_m": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/transforms/T_wrist3_color_optical_m.npy",
+        "sha256": "cb9fa76817e9a1ac53a368ccbbb4e6efd4e1397f61a5c6aa33ed03a71359b6ec"
+      },
+      "region_mesh": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/mandibular/shared/region_mesh.npz",
+        "sha256": "e615392b9344b43d00a287615c09a6ba00ff566163e25af116280cff898f3b1f"
+      },
+      "planning_input_manifest": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/planning_input_manifest.json",
+        "sha256": "0d8c63ef43d4de613f0cf89167f729442360da498fb95ee72299169078f768a8"
+      },
+      "controller_base_from_wrist3": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/transforms/T_controller_base_wrist3_nominal_m.npy",
+        "sha256": "c6ce7dc978a8df4f1689a7a0f188e3710815c0bf78f31f9690befca0e9b4c7dc"
+      },
+      "wrist3_from_color_optical": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/transforms/T_wrist3_color_optical_m.npy",
+        "sha256": "cb9fa76817e9a1ac53a368ccbbb4e6efd4e1397f61a5c6aa33ed03a71359b6ec"
+      },
+      "color_optical_from_depth_optical": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/transforms/T_color_optical_depth_optical_m.npy",
+        "sha256": "46abf36104a8d8f4bf680014012c9bab8f07a5c52fa5a73a2845990a536aa674"
+      },
+      "depth_optical_from_scan": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/mandibular/T_depth_optical_scan_m.npy",
+        "sha256": "0d841e540cbc72df74598b0c452a5ea2dace58c53214e2d86b5170621e984acb"
+      },
+      "published_transform": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/mandibular/T_controller_base_scan_nominal_rigid_m.npy",
+        "sha256": "bebdc3690967acfae047e03eb20069be79756b8f38199de88d585eeabda0e75f"
+      },
+      "points_csv": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/mandibular/regions/inner_front/points_controller_base_nominal_m.csv",
+        "sha256": "60f44ba92b8770c49b553fbb5e992b2694c7ffa402f776ddf4c2b0734fefee73"
+      },
+      "geometry_npz": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/mandibular/regions/inner_front/region_controller_base_nominal.npz",
+        "sha256": "20c6239d667a80dbb35e990a132139bab3a24e31d6555f62e02c390a03e8a722"
+      },
+      "prepared_region": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/mandibular/regions/inner_front/perception_region.json",
+        "sha256": "21b33e64b0bcd323d20001a43f9bf7a05d7dd5098b0b684401321b709a844a4c"
+      },
+      "coordinate_metadata": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/mandibular/regions/inner_front/base_coordinates.json",
+        "sha256": "a3ecde225457e4dcdb980d9eef0bb03da798bc0ebd3a283d78a76026c1e83a17"
+      },
+      "mandibular/handeye_1217.yaml": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/calibration/ur7e_d405/20261217/handeye_1217.yaml",
+        "sha256": "2135cab4d0922a8375f9ababf57a39ea3c42bd16da791202d9626cd3d7555987"
+      },
+      "mandibular/handeye_inventory.json": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/calibration/ur7e_d405/20261217/handeye_inventory.json",
+        "sha256": "49cf301e76e4b4ae19cd35a5de64ea4f4e345bbbb1d1fae6753308afabbcfdd1"
+      },
+      "mandibular/camera_extrinsics.json": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/calibration/ur7e_d405/20261217/camera_extrinsics.json",
+        "sha256": "4f946e74ffe2e24ea0d41196c464a8cd7bccee0ea822234205fb50a7aad974ff"
+      },
+      "mandibular/robot_joint_observation.json": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/robot_joint_observation.json",
+        "sha256": "d1075e946a3208c8fc3535529169e8cf357883964dff86e288b0b642584ab616"
+      },
+      "mandibular/fk_report.json": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/fk_report.json",
+        "sha256": "8d106aa2a4843c6fea1aec57879dde81c2b128a649cb84ec1b0a809eb6156404"
+      },
+      "mandibular/T_base_link_depth_optical_nominal_m": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/transforms/T_base_link_depth_optical_nominal_m.npy",
+        "sha256": "b74f06d4872dac746ab08d9297d832951fa50c266ee64d49878ffad0ae306e24"
+      },
+      "mandibular/T_base_link_wrist3_nominal_m": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/transforms/T_base_link_wrist3_nominal_m.npy",
+        "sha256": "5ba363dcfeeb319f3f10d5161f34717e6ead5e3fcc813323fb4ed50bda734633"
+      },
+      "mandibular/T_color_optical_depth_optical_m": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/transforms/T_color_optical_depth_optical_m.npy",
+        "sha256": "46abf36104a8d8f4bf680014012c9bab8f07a5c52fa5a73a2845990a536aa674"
+      },
+      "mandibular/T_controller_base_depth_optical_nominal_m": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/transforms/T_controller_base_depth_optical_nominal_m.npy",
+        "sha256": "0327647c51420ad68ab46cfaa9ac73e830db1f45b5f11a544fda66004f8f293d"
+      },
+      "mandibular/T_controller_base_wrist3_nominal_m": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/transforms/T_controller_base_wrist3_nominal_m.npy",
+        "sha256": "c6ce7dc978a8df4f1689a7a0f188e3710815c0bf78f31f9690befca0e9b4c7dc"
+      },
+      "mandibular/T_wrist3_color_optical_m": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/transforms/T_wrist3_color_optical_m.npy",
+        "sha256": "cb9fa76817e9a1ac53a368ccbbb4e6efd4e1397f61a5c6aa33ed03a71359b6ec"
+      },
+      "mandibular/region_mesh": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/mandibular/shared/region_mesh.npz",
+        "sha256": "e615392b9344b43d00a287615c09a6ba00ff566163e25af116280cff898f3b1f"
+      },
+      "mandibular/planning_input_manifest": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/planning_input_manifest.json",
+        "sha256": "0d8c63ef43d4de613f0cf89167f729442360da498fb95ee72299169078f768a8"
+      },
+      "mandibular/controller_base_from_wrist3": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/transforms/T_controller_base_wrist3_nominal_m.npy",
+        "sha256": "c6ce7dc978a8df4f1689a7a0f188e3710815c0bf78f31f9690befca0e9b4c7dc"
+      },
+      "mandibular/wrist3_from_color_optical": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/transforms/T_wrist3_color_optical_m.npy",
+        "sha256": "cb9fa76817e9a1ac53a368ccbbb4e6efd4e1397f61a5c6aa33ed03a71359b6ec"
+      },
+      "mandibular/color_optical_from_depth_optical": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/transforms/T_color_optical_depth_optical_m.npy",
+        "sha256": "46abf36104a8d8f4bf680014012c9bab8f07a5c52fa5a73a2845990a536aa674"
+      },
+      "mandibular/depth_optical_from_scan": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/mandibular/T_depth_optical_scan_m.npy",
+        "sha256": "0d841e540cbc72df74598b0c452a5ea2dace58c53214e2d86b5170621e984acb"
+      },
+      "mandibular/published_transform": {
+        "path": "/home/wqy/ros1/teethclean-robot/assets/perception/sessions/20261217_231538/mandibular/T_controller_base_scan_nominal_rigid_m.npy",
+        "sha256": "bebdc3690967acfae047e03eb20069be79756b8f38199de88d585eeabda0e75f"
+      }
+    },
+    "jaw_transforms_world_m": {
+      "mandibular": [
+        [
+          0.985757571020824,
+          0.10449782850494033,
+          -0.131765758119772,
+          1.2340961028728819
+        ],
+        [
+          -0.1680744777951367,
+          0.585409304354779,
+          -0.7931247797722288,
+          -0.5184790246132402
+        ],
+        [
+          -0.005742916420980988,
+          0.8039752174119588,
+          0.5946350718704506,
+          0.9095673803374836
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    },
+    "robot_execution_allowed": false,
+    "region_boundary_status": "session_artifact",
+    "tcp_flange_mm": [
+      -7.53,
+      -0.94,
+      229.35
+    ],
+    "tcp_fit": {
+      "tcp_flange_mm": [
+        -7.5299999999999905,
+        -0.9399999999999786,
+        229.34999999999954
+      ],
+      "tip_vertex_error_m": 1.264871817282143e-10,
+      "mount_plane_error_m": 1.807347306322172e-09,
+      "triangles": 60230,
+      "working_faces": 127,
+      "nonworking_faces": 60103,
+      "mixed_forbidden_faces": 46,
+      "whole_mesh_fit_error_m": 1.473914552865159e-08
+    },
+    "tcp_quat_wxyz": [
+      0.5,
+      0.5,
+      -0.5,
+      0.5
+    ],
+    "tcp_orientation_measured": false
+  }
+}

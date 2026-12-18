@@ -149,6 +149,27 @@ def _sdk_color_from_depth(source_files):
     return sdk
 
 
+def load_session_published_jaws(session_root):
+    """Return the validated tuple of jaws published in a session manifest."""
+    root = Path(session_root).resolve()
+    manifest_path_ = root / 'planning_input_manifest.json'
+    if not manifest_path_.is_file():
+        raise FileNotFoundError(manifest_path_)
+    manifest = json.loads(manifest_path_.read_text(encoding='utf-8'))
+    jaws_map = manifest.get('jaws')
+    if not isinstance(jaws_map, dict) or not jaws_map:
+        raise ValueError('Session manifest must publish at least one jaw')
+    valid = ('mandibular', 'maxillary')
+    unknown = set(jaws_map) - set(valid)
+    if unknown:
+        raise ValueError(f'Unknown jaw(s) in session manifest: {sorted(unknown)}')
+    declared = manifest.get('jaws_published')
+    if declared is not None:
+        if not isinstance(declared, list) or set(declared) != set(jaws_map) or len(declared) != len(jaws_map):
+            raise ValueError('Session manifest jaws_published disagrees with jaws entries')
+    return tuple(jaw for jaw in valid if jaw in jaws_map)
+
+
 def load_session_scan_transform_chain(session_root, jaw, *,
                                       camera_frame=DEFAULT_SESSION_CAMERA_FRAME):
     """Recompute and audit ``controller_base <- scan`` from session artifacts.

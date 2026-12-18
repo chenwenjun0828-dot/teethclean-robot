@@ -33,6 +33,8 @@ def generate(region, root, params=None):
     folder = root/region/'0'
     folder.mkdir(parents=True, exist_ok=False)
     data, model, state, _, jaws, session = build_session_simulation(DEFAULT_SESSION, region=region)
+    if cfg.check_mode == 'full' and not session.get('opposing_jaw_measured'):
+        raise ValueError('Full cycle requires measured mandibular and maxillary poses')
     world = jaws['mandibular']
     path = data.prepared.reference
     robot = Robot(model, state)

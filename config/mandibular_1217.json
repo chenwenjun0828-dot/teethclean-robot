@@ -1,0 +1,7 @@
+{
+  "session": "assets/perception/sessions/20261217_231538",
+  "tcp_flange_mm": [-7.53, -0.94, 229.35],
+  "region_params": "config/mandibular_regions.json",
+  "speed_mm_s": 1.0,
+  "transfer_speed_mm_s": 150.0
+}

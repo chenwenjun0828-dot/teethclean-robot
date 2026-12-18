@@ -19,9 +19,9 @@ INNER_ROUTES = {
 }
 
 
-def inner_route(robot, q, region, endpoint):
+def inner_route(robot, q, region, endpoint, displacements=None):
     result = []
-    for delta in INNER_ROUTES[region][endpoint]:
+    for delta in displacements or INNER_ROUTES[region][endpoint]:
         tcp = robot.fk(q)
         tcp[:3, 3] += np.asarray(delta)*.001
         solutions = robot.solutions(tcp, q)
@@ -108,7 +108,7 @@ def timed_sweep(robot, cfg, path, parameters, joints, entry, exit_points):
     return build(np.vstack([*entry, joints, *exit_points]), phases, teeth, robot, cfg)
 
 
-def audit_sweep(plan, robot, checker, cfg, path, parameters, world, angles):
+def audit_sweep(plan, robot, checker, cfg, path, parameters, world, angles, offset_profile=profile):
     audit = audit_motion(plan, robot, checker, cfg)
     if (audit['max_free_tcp_speed_mm_s'] > cfg.transfer_speed_mm_s+1e-5
             or audit['max_trace_tcp_speed_mm_s'] > cfg.speed_mm_s+1e-5):
@@ -123,12 +123,12 @@ def audit_sweep(plan, robot, checker, cfg, path, parameters, world, angles):
             s = a+f*(b-a)
             u = trace.knots[j]+f*(trace.knots[j+1]-trace.knots[j])
             actual = robot.fk(trace.path(u))
-            expected = target(path, world, cfg, angles, s)
+            expected = target(path, world, cfg, angles, s, offset_profile)
             diff = (actual[:3, 3]-expected[:3, 3])*1000
             angle = Rotation.from_matrix(actual[:3, :3].T@expected[:3, :3]).magnitude()
             errors.append([np.linalg.norm(diff), np.degrees(angle)])
             normal = world[:3, :3]@path.normal(s)
-            heights.append(profile(cfg.region, s, cfg.standoff_mm)[1]+diff@normal)
+            heights.append(offset_profile(cfg.region, s, cfg.standoff_mm)[1]+diff@normal)
             if not 1 <= heights[-1] <= offset_limit(cfg.region, s):
                 raise RuntimeError(f'{cfg.region} offset {heights[-1]} mm at {s*1000} mm')
             offsets.append(regional_angle_offsets(actual[:3, :3], gravity_frame(-normal), angles))

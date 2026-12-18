@@ -41,6 +41,8 @@ def run(inputs, output, cfg=None, export_geometry_only=False, mount_position_m=N
     if not isinstance(prepared, PreparedRegion):
         raise TypeError('Planning requires a PreparedRegion or perception_region.json; run perception first')
     cfg = cfg or Config(region=prepared.region)
+    if cfg.check_mode == 'full' and session_info is not None and session_info.get('opposing_jaw_measured') is not True:
+        raise ValueError('Full planning requires both measured jaws in the session')
     if cfg.probes_only and not (cfg.pose_probe_budget and prepared.inputs.jaw == 'mandibular'
                                and cfg.planning_mode == 'local_surface' and cfg.check_mode == 'full'
                                and cfg.tool_contact_policy() is not None and cfg.standoff_mm == 0.):
