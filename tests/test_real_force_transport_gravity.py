@@ -634,8 +634,13 @@ class CalibrationTests(unittest.TestCase):
             main(['--robot-ip', 'mock', '--sensor-ip', 'sensor:5153', '--out', str(self.out),
                   '--force-scale-to-n', '2', '--mount-rotation-json', str(mount_path),
                   '--tcp-in-flange-json', str(tcp_path)])
-            factory.assert_called_once_with(ip='sensor', port=5153)
+            factory.assert_called_once_with(ip='sensor', port=5153, mode='stream')
             self.assertEqual(run.call_args.kwargs['force_scale_to_n'], 2.)
+            main(['--robot-ip', 'mock', '--sensor-ip', 'sensor:5153', '--out', str(self.out),
+                  '--force-scale-to-n', '1', '--sensor-mode', 'query',
+                  '--mount-rotation-json', str(mount_path),
+                  '--tcp-in-flange-json', str(tcp_path)])
+            self.assertEqual(factory.call_args.kwargs['mode'], 'query')
 
 
 class DependencyTests(unittest.TestCase):

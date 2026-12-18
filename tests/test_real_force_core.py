@@ -436,6 +436,83 @@ class SensorTests(unittest.TestCase):
         self.assertEqual(self.sensor.last_error, 'offline')
         self.assertIsNone(self.sensor.get_latest_sample())
 
+    def test_mode_must_be_stream_or_query(self):
+        with self.assertRaisesRegex(ValueError, 'stream or query'):
+            KunweiForceSensor(mode='udp')
+
+
+class QuerySocket(FakeSocket):
+    def __init__(self, *, reply=True, split_warmup=False, bad_at=None):
+        super().__init__()
+        self.reply, self.split_warmup, self.bad_at = reply, split_warmup, bad_at
+        self.queries = 0
+
+    def sendall(self, data):
+        super().sendall(data)
+        if data != KunweiForceSensor.QUERY or not self.reply:
+            return
+        self.queries += 1
+        if self.queries == 1:
+            return
+        if self.bad_at is not None and self.queries >= self.bad_at:
+            self.chunks.put(b'\x48\xaa'+b'\x00'*24+b'\x0d\x0a')
+            return
+        frame = b'\x49\xaa'+struct.pack('<ffffff', float(self.queries), 1, 2, 3, 4, 5)+b'\x0d\x0a'
+        if self.split_warmup and self.queries == 2:
+            self.chunks.put(frame[:10])
+            self.chunks.put(frame[10:])
+        else:
+            self.chunks.put(frame)
+
+
+class QuerySensorTests(unittest.TestCase):
+    def setUp(self):
+        self.socket = QuerySocket(split_warmup=True)
+        self.factory = patch('control.hardware.kunwei.socket.socket', return_value=self.socket)
+        self.factory.start()
+        self.addCleanup(self.factory.stop)
+        self.sensor = KunweiForceSensor(mode='query', read_timeout_s=.05)
+        self.addCleanup(self.sensor.stop)
+
+    def wait_for(self, predicate):
+        deadline = time.monotonic()+2.
+        while time.monotonic() < deadline:
+            if predicate():
+                return
+            threading.Event().wait(.001)
+        self.fail('Receiver did not reach expected state within 2 seconds')
+
+    def test_query_warms_up_and_keeps_requesting_without_stream_start(self):
+        self.assertEqual(self.sensor.mode, 'query')
+        self.sensor.start()
+        self.assertEqual(self.socket.sent[:3], [
+            KunweiForceSensor.STOP, KunweiForceSensor.QUERY, KunweiForceSensor.QUERY])
+        self.assertNotIn(KunweiForceSensor.START, self.socket.sent)
+        self.wait_for(lambda: self.socket.queries >= 4)
+        sample = self.sensor.get_latest_sample()
+        self.assertEqual(sample['wrench'].shape, (6,))
+        self.assertGreaterEqual(sample['wrench'][0], 2.)
+        self.sensor.stop()
+        self.assertEqual(self.socket.sent[-1], KunweiForceSensor.STOP)
+        self.assertIsNone(self.sensor.get_latest_sample())
+
+    def test_bad_query_frame_is_not_published(self):
+        self.socket.bad_at = 3
+        self.sensor.start()
+        self.wait_for(lambda: self.sensor.last_error is not None)
+        self.assertIn('Invalid Kunwei query frame', self.sensor.last_error)
+        np.testing.assert_array_equal(self.sensor.get_latest_force(), [2, 1, 2, 3, 4, 5])
+
+    def test_second_warmup_timeout_closes_socket(self):
+        silent = QuerySocket(reply=False)
+        with patch('control.hardware.kunwei.socket.socket', return_value=silent):
+            failed = KunweiForceSensor(mode='query', read_timeout_s=.05)
+            with self.assertRaises(TimeoutError):
+                failed.start()
+        self.assertTrue(silent.closed)
+        self.assertIn('warmup', failed.last_error)
+        self.assertIsNone(failed._thread)
+
 
 class DependencyTests(unittest.TestCase):
     def test_import_and_sample_with_forbidden_dependencies_blocked(self):

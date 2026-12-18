@@ -158,6 +158,8 @@ def build_parser():
     parser.add_argument('--out', type=Path, default=Path('gravity_calib.json'))
     parser.add_argument('--poses', type=int, choices=(6, 7, 8), default=8)
     parser.add_argument('--force-scale-to-n', type=float, required=True)
+    parser.add_argument('--sensor-mode', choices=('stream', 'query'), default='stream',
+                        help='Kunwei acquisition mode; stream is the continuous 0x48 feed')
     parser.add_argument('--mount-rotation-json', type=Path, required=True, help='3x3 R_flange_sensor array')
     parser.add_argument('--tcp-in-flange-json', type=Path, required=True, help='3x3 R_flange_tcp array')
     return parser
@@ -178,7 +180,7 @@ def main(argv=None):
         raise FileExistsError('Output already exists')
     # Only receive is constructed: no RTDEControl script upload or motion.
     from rtde_receive import RTDEReceiveInterface
-    sensor = KunweiForceSensor(ip=host, port=port)
+    sensor = KunweiForceSensor(ip=host, port=port, mode=args.sensor_mode)
     receive = RTDEReceiveInterface(args.robot_ip)
     run_calibration(sensor, receive, out=args.out, force_scale_to_n=args.force_scale_to_n,
                     R_flange_sensor=mount, R_flange_tcp=tcp, poses=args.poses)

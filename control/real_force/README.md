@@ -32,6 +32,9 @@ result = core.step(normal_force_N=1.2, tangent_force_N=0.1, dt=0.002)
 
 `from control.hardware import KunweiForceSensor`。构造不联网；只有显式 `start()` 连接
 默认 `192.168.50.25:5152`。`stop()` 关闭连接和接收线程，可重复调用。
+默认 `mode='stream'` 发送 `48 AA 0D 0A` 连续流。`mode='query'` 先发送停止命令并清空
+缓冲，做两次 `49 AA 0D 0A` 预热；之后每隔 8 ms 发送一次询问、不等上一帧回复，同时持续
+读满并校验 28 字节帧。现有调用方不传 `mode` 时行为不变。
 已启动时再次 start 抛出 RuntimeError；断流不自动重连，必须 stop 后重新 start。
 
 `get_latest_sample()` 返回 None 或
@@ -171,12 +174,14 @@ python -m control.real_force.calibrate_gravity --help
 python -m control.real_force.calibrate_gravity \
   --robot-ip ROBOT_IP --sensor-ip 192.168.50.25:5152 \
   --force-scale-to-n CONFIRMED_SCALE \
+  --sensor-mode stream \
   --mount-rotation-json MOUNT_ROTATION.json \
   --tcp-in-flange-json TCP_ROTATION.json \
   --poses 8 --out outputs/new_calibration/gravity_calib.json
 ```
 
 CONFIRMED_SCALE 是经过确认的设备单位→N 的正系数；若原始输出已是 N，填 1。
+`--sensor-mode` 默认 `stream`。已确认单位为 N 的正式标定使用 `--force-scale-to-n 1` 与 `--sensor-mode query`。
 参考脚本写有 Kg，无法据此确定实际设备单位。本步不自动猜测或修改传感器单位配置。
 R_base_sensor = R_base_tcp @ R_flange_tcp.T @ R_flange_sensor；不直接把 TCP 姿态当传感器姿态。
 
@@ -296,3 +301,18 @@ mock_mode 仅是测试依赖明确标记，命令行无此选项。
 ```bash
 python -m unittest tests.test_real_force_core tests.test_real_force_transport_gravity tests.test_real_force_loop tests.test_ros1_hardware tests.test_keyboard_hardware -v
 ```
+## 真机网络与 IP 配置清单
+
+| 设备 / 网卡 | IP 地址 | 子网掩码 | 端口 / 备注 |
+| :--- | :--- | :--- | :--- |
+| **UR7e 机械臂控制器** | `192.168.0.14` | `255.255.255.0` | 静态 IP；MAC `00:30:d6:44:1a:f6`；开放端口 `29999`、`30001–30004`（RTDE） |
+| **Linux 开发机 — 机器人网口（`enp5s0`）** | `192.168.0.41` | `255.255.255.0` | 直连 UR7e；示教器里的 `Host IP` 填此地址 |
+| **坤为六维力传感器（KWR75A）** | `192.168.50.25` | `255.255.255.0` | TCP 端口 `5152`；启动 `48 AA 0D 0A`、停止 `43 AA 0D 0A`、每帧 28 字节 |
+| **Linux 开发机 — 传感器网口（`enx00e04c680908`）** | `192.168.50.26` | `255.255.255.0` | USB 转网口，直连坤为采集盒 |
+| **Linux 开发机 — 无线网** | `10.181.159.58` | — | 仅日常联网，不走控制流量 |
+| **Windows 采集机 — 以太网 2** | `192.168.50.100` | `255.255.255.0` | 仅在 Windows 机接坤为传感器做采集时使用 |
+
+### 环境与踩坑备注
+- **已有 `ur_rtde` 的 Python 路径**：`/home/sjtu/robot_eye/control/.venv/bin/python`
+- **不要使用的地址**：`192.168.56.1`（此前示教器 Hostname 填错的旧地址，不在 `192.168.0.x` 网段）
+- **双网段说明**：UR7e 走 `192.168.0.x`（`enp5s0`），坤为传感器走 `192.168.50.x`（`enx00e04c680908`），两条链路相互独立。
