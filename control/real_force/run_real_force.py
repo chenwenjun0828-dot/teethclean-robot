@@ -1,9 +1,12 @@
 """Protected, injectable single-run force loop. CLI construction never moves a robot."""
 import argparse
 from dataclasses import asdict, dataclass
+import gc
 import hashlib
 import json
 from pathlib import Path
+import sys
+import threading
 import time
 
 import numpy as np
@@ -58,6 +61,15 @@ class RunnerConfig:
             raise ValueError('Force target must be below emergency force')
 
 
+def _max_displacement_m(execution):
+    if 'max_displacement_m' not in execution:
+        return .003
+    value = execution['max_displacement_m']
+    if isinstance(value, bool) or not np.isfinite(value) or value <= 0:
+        raise ValueError('max_displacement_m must be positive and finite')
+    return float(value)
+
+
 def _unit(value, name):
     vector = finite_vector(value, 3, name)
     if not np.isclose(np.linalg.norm(vector), 1., rtol=0, atol=1e-8):
@@ -80,16 +92,51 @@ def _rotation_error(a, b):
     return float(np.linalg.norm(Rotation.from_matrix(a.T@b).as_rotvec()))
 
 
+def _window_pose_motion(samples, window_s=.2):
+    """Return windowed TCP speed, or None until the pose history covers window_s."""
+    if len(samples) < 2:
+        return None
+    t_end, pose_end = samples[-1]
+    start = 0
+    while start+1 < len(samples) and t_end-samples[start+1][0] >= window_s-1e-12:
+        start += 1
+    t_start, pose_start = samples[start]
+    span = t_end-t_start
+    if span < window_s-1e-12:
+        return None
+    window = samples[start:]
+    lin_speed = float(np.linalg.norm(pose_end[:3]-pose_start[:3])/span)
+    rot_start = rotvec_to_matrix(pose_start[3:])
+    ang_speed = _rotation_error(rot_start, rotvec_to_matrix(pose_end[3:]))/span
+    pos_span = max(float(np.linalg.norm(pose[:3]-pose_start[:3])) for _, pose in window)
+    ang_span = max(_rotation_error(rot_start, rotvec_to_matrix(pose[3:])) for _, pose in window)
+    return lin_speed, ang_speed, pos_span, ang_span
+
+
+STATUS_PERIOD_S = .15
+SERVO_BANNER = '>>> SERVO RUNNING: 可轻推手柄，按空格停止 <<<'
+PHASE_LABELS = {
+    'precheck': 'PRECHECK',
+    'waiting_start': 'PRECHECK',
+    'alignment_check': 'ALIGN',
+    'alignment': 'ALIGN',
+    'servo': 'SERVO',
+}
+
+
 class RealForceRunner:
     def __init__(self, *, transport, sensor, trajectory, compensator, gravity_calib,
                  execution_config, out, config=None, core=None, guard=None, keyboard=None,
-                 clock=time.monotonic, wait=time.sleep, logger_factory=LoopLogger, mock_mode=False):
+                 clock=time.monotonic, wait=time.sleep, logger_factory=LoopLogger, mock_mode=False,
+                 deadband_override_N=None, auto_start=False, status_stream=None):
         self.transport, self.sensor = transport, sensor
         self.trajectory, self.comp = trajectory, compensator
         self.gravity_calib = Path(gravity_calib)
         self.execution = execution_config
         self.out, self.config = Path(out), config or RunnerConfig()
-        self.core = core or RealAdmittanceCore(AdmittanceConfig(target_force_N=self.config.target_force_N))
+        self.core = core or RealAdmittanceCore(AdmittanceConfig(
+            target_force_N=self.config.target_force_N,
+            max_displacement_m=_max_displacement_m(self.execution)))
         self.guard = guard or SafetyGuard(emergency_force_N=self.config.emergency_force_N)
         if self.core.config.target_force_N != self.config.target_force_N:
             raise ValueError('Injected core force target differs from runner')
@@ -98,6 +145,19 @@ class RealForceRunner:
             raise ValueError('Injected guard must retain runner force/age/step limits')
         self.keyboard, self.clock, self.wait = keyboard, clock, wait
         self.logger_factory, self.mock_mode = logger_factory, mock_mode
+        if deadband_override_N is not None and (isinstance(deadband_override_N, bool)
+                                                or not np.isfinite(deadband_override_N)
+                                                or deadband_override_N < 0):
+            raise ValueError('deadband_override_N must be finite and nonnegative')
+        self.deadband_override_N = None if deadband_override_N is None else float(deadband_override_N)
+        if auto_start and keyboard is None:
+            raise ValueError('--auto-start requires --keyboard')
+        self.auto_start = bool(auto_start)
+        self.status_stream = sys.stderr if status_stream is None else status_stream
+        self._status_lock = threading.Lock()
+        self._status = None
+        self._status_stop = threading.Event()
+        self._status_thread = None
         self._used = False
         self._row = {}
         self._last_robot_time = self._last_robot_fresh = None
@@ -105,9 +165,16 @@ class RealForceRunner:
         self._filtered = None
         self._previous_force_stamp = None
         self._last_read_clock = None
+        self._interval_warn_streak = 0
+        self._read_warn_streak = 0
+        self._compute_warn_streak = 0
+        self._cycle_warn_streak = 0
+        self._deadline_warn_streak = 0
         self._stats = {'peak_raw_force_N': None, 'peak_external_force_N': None, 'max_sample_age_s': None,
                        'servo_commands': 0, 'servo_attempts': 0, 'limited_steps': 0, 'period_count': 0,
-                       'max_period_s': 0., 'overruns': 0}
+                       'max_period_s': 0., 'overruns': 0, 'interval_warn_count': 0,
+                       'read_warn_count': 0, 'compute_warn_count': 0, 'cycle_warn_count': 0,
+                       'deadline_warn_count': 0}
 
     def _prepare(self):
         e, c = self.execution, self.config
@@ -140,9 +207,11 @@ class RealForceRunner:
         if source_path.read_bytes() != source_bytes:
             raise ValueError('Trajectory changed while loading')
         original = GravityCompensator.load(self.gravity_calib)
+        expected_deadband = original.deadband_N if self.deadband_override_N is None else self.deadband_override_N
         if (self.gravity_calib.read_bytes() != calib_bytes or
                 any(not np.array_equal(getattr(original, key), getattr(self.comp, key))
-                    for key in ('force_bias_sensor', 'g_world', 'R_flange_sensor', 'filter_order', 'cutoff_hz', 'deadband_N'))):
+                    for key in ('force_bias_sensor', 'g_world', 'R_flange_sensor', 'filter_order', 'cutoff_hz'))
+                or self.comp.deadband_N != expected_deadband):
             raise ValueError('Injected compensation does not match calibrated input')
         # Reuse the authoritative compensator with filtering/deadband disabled
         # for hard guards; do not maintain a second copy of the gravity equation.
@@ -216,6 +285,86 @@ class RealForceRunner:
     def _log(self, **updates):
         self._row.update(updates)
         self.logger.write(self._row.copy())
+        self._publish_status()
+
+    def _publish_status(self):
+        row = self._row
+        phase = PHASE_LABELS.get(row.get('phase'), str(row.get('phase') or ''))
+        force = row.get('force_base_N')
+        raw = row.get('raw_si')
+        snapshot = {
+            'phase': phase,
+            't': row.get('virtual_time_s'),
+            'force': None if force is None else np.asarray(force, dtype=float).copy(),
+            'raw_norm': None if raw is None else float(np.linalg.norm(np.asarray(raw, dtype=float)[:3])),
+            'fn': row.get('normal_force_N'),
+            'torque': None if raw is None else np.asarray(raw, dtype=float)[3:].copy(),
+        }
+        with self._status_lock:
+            self._status = snapshot
+
+    def _format_status_line(self, snapshot):
+        def vec(values):
+            if values is None:
+                return '[n/a, n/a, n/a]'
+            return '['+', '.join(f'{float(v):+.3f}' for v in values)+']'
+
+        t = snapshot.get('t')
+        t_text = 'n/a' if t in (None, '') else f'{float(t):.3f}'
+        fn = snapshot.get('fn')
+        fn_text = 'n/a' if fn in (None, '') else f'{float(fn):+.3f}'
+        raw = snapshot.get('raw_norm')
+        raw_text = 'n/a' if raw is None else f'{float(raw):.3f}'
+        return (f"{snapshot.get('phase', '')} t={t_text} "
+                f"F={vec(snapshot.get('force'))} N "
+                f"M={vec(snapshot.get('torque'))} Nm "
+                f"Fn={fn_text} ||F_raw||={raw_text}")
+
+    def _write_status_line(self):
+        with self._status_lock:
+            snapshot = None if self._status is None else dict(self._status)
+        if snapshot is None:
+            return
+        line = self._format_status_line(snapshot)
+        self.status_stream.write('\r'+line+' '*8)
+        self.status_stream.flush()
+
+    def _status_loop(self):
+        try:
+            while not self._status_stop.wait(STATUS_PERIOD_S):
+                self._write_status_line()
+        except Exception:
+            pass
+        finally:
+            try:
+                self.status_stream.write('\n')
+                self.status_stream.flush()
+            except Exception:
+                pass
+
+    def _start_status_display(self):
+        self._status_stop.clear()
+        self._status_thread = threading.Thread(target=self._status_loop, name='force-status', daemon=True)
+        self._status_thread.start()
+
+    def _stop_status_display(self):
+        self._status_stop.set()
+        thread = self._status_thread
+        if thread is not None:
+            thread.join(timeout=1.)
+            self._status_thread = None
+
+    def _check_dual_timing(self, elapsed, warn_key, streak_name, over_30_reason, consecutive_reason):
+        if elapsed < 0 or elapsed > .03+1e-9:
+            raise RunStopped(over_30_reason)
+        if elapsed > .02+1e-9:
+            self._stats[warn_key] += 1
+            streak = getattr(self, streak_name)+1
+            setattr(self, streak_name, streak)
+            if streak >= 2:
+                raise RunStopped(consecutive_reason)
+        else:
+            setattr(self, streak_name, 0)
 
     def _observe(self, phase):
         try:
@@ -231,14 +380,22 @@ class RealForceRunner:
         state = self.transport.read_state()
         sample = self.sensor.get_latest_sample()
         now = self.clock()
-        if now-began > .02:
-            raise RunStopped('state/force read exceeded 20 ms')
+        self._check_dual_timing(now-began, 'read_warn_count', '_read_warn_streak',
+                                'state/force read exceeded 30 ms',
+                                'consecutive state/force reads exceeded 20 ms')
         if self._last_read_clock is not None:
             period = now-self._last_read_clock
             self._stats['period_count'] += 1
             self._stats['max_period_s'] = max(period, self._stats['max_period_s'])
-            if not 0 <= period <= .02+1e-9:
-                raise RunStopped('observation interval exceeded 20 ms')
+            if period < 0 or period > .03+1e-9:
+                raise RunStopped('observation interval exceeded 30 ms')
+            if period > .02+1e-9:
+                self._stats['interval_warn_count'] += 1
+                self._interval_warn_streak += 1
+                if self._interval_warn_streak >= 2:
+                    raise RunStopped('consecutive observation intervals exceeded 20 ms')
+            else:
+                self._interval_warn_streak = 0
         self._last_read_clock = now
         if not state.connected:
             raise RunStopped('Robot disconnected')
@@ -297,11 +454,16 @@ class RealForceRunner:
         if overrun:
             self._stats['overruns'] += 1
         self._row['overrun_s'] = overrun
-        if now > deadline+.02:
-            raise RunStopped('Control deadline exceeded 20 ms')
+        self._check_dual_timing(max(0., now-deadline), 'deadline_warn_count', '_deadline_warn_streak',
+                                'Control deadline exceeded 30 ms',
+                                'consecutive control deadlines exceeded 20 ms')
         if now < deadline:
             self.wait(deadline-now)
+            self._check_keyboard()
+            return deadline
         self._check_keyboard()
+        # Rebase after a late tick so the next deadline is now+dt, without catching up.
+        return now if now > deadline else deadline
 
     def _precheck(self):
         stable = None
@@ -311,7 +473,7 @@ class RealForceRunner:
             if self.sensor.get_latest_sample() is None and stable is None and self.clock() < deadline-self.config.precheck_s:
                 self._check_keyboard()
                 tick += 1/self.config.rate_hz
-                self._wait_tick(tick)
+                tick = self._wait_tick(tick)
                 continue
             state, _, compensated, _, _ = self._observe('precheck')
             if np.linalg.norm(compensated[:3]) > self.config.unloaded_force_N:
@@ -324,11 +486,17 @@ class RealForceRunner:
             if self.clock()-stable >= self.config.precheck_s:
                 return
             tick += 1/self.config.rate_hz
-            self._wait_tick(tick)
+            tick = self._wait_tick(tick)
         raise RunStopped('Sensor readiness timeout', 'rejected')
 
     def _wait_start(self):
         if self.keyboard is None:
+            return
+        if self.auto_start:
+            self.keyboard.armed = True
+            print('Auto-start enabled; Space stops this run (no resume).',
+                  file=self.status_stream, flush=True)
+            self._check_keyboard()
             return
         self.keyboard.arm()
         began = self.clock()
@@ -341,13 +509,17 @@ class RealForceRunner:
                 raise RunStopped('Readiness lost while waiting for S', 'rejected')
             self._log()
             tick += 1/self.config.rate_hz
-            self._wait_tick(tick)
+            tick = self._wait_tick(tick)
         self._check_keyboard()
         # Full readiness must still hold after the operator starts.
         self._precheck()
 
     def _align(self):
         first = self._nominal(0.)
+        # Phase switch from the last precheck/wait observe is not an 8 ms loop tick.
+        # Keep force-age, single-read and force e-stop checks on this first sample.
+        self._last_read_clock = None
+        self._interval_warn_streak = 0
         state, _, _, _, _ = self._observe('alignment_check')
         current = state.tcp_pose.copy()
         active = finite_vector(self.transport.read_tcp_offset(), 6, 'active TCP')
@@ -364,13 +536,18 @@ class RealForceRunner:
             raise RunStopped('Entry FK does not match transformed/lifted TCP', 'rejected')
         if np.linalg.norm(first[:3]-current[:3]) > self.max_entry_distance:
             raise RunStopped('Entry distance exceeds reviewed allowance', 'rejected')
-        # Queries can block too: refresh all guards immediately before moveJ.
+        # TCP/IK/FK queries are not 8 ms loop ticks. Refresh guards before moveJ.
+        self._last_read_clock = None
+        self._interval_warn_streak = 0
         self._observe('alignment_check')
         self._check_keyboard()
         self.summary['move_j_attempted'] = True
         if self.transport.move_j(q, speed=.1, accel=.2) is not True:
             raise RunStopped('moveJ not accepted')
         self.summary['move_j_sent'] = True
+        # moveJ is a blocking phase switch; the next observe starts the alignment loop.
+        self._last_read_clock = None
+        self._interval_warn_streak = 0
         stable = None
         began = tick = self.clock()
         travelled = 0.
@@ -389,10 +566,18 @@ class RealForceRunner:
             if stable is not None and self.clock()-stable >= .2:
                 return state, first
             tick += 1/self.config.rate_hz
-            self._wait_tick(tick)
+            tick = self._wait_tick(tick)
         raise RunStopped('Entry alignment timed out')
 
     def _servo(self, state, first):
+        gc.disable()
+        try:
+            self._servo_loop(state, first)
+        finally:
+            gc.enable()
+
+    def _servo_loop(self, state, first):
+        print(SERVO_BANNER, file=self.status_stream, flush=True)
         c = self.config
         normal = self._normal(0.)
         delta = state.tcp_pose[:3]-first[:3]
@@ -405,17 +590,16 @@ class RealForceRunner:
         virtual = 0.
         tick = began = last_progress = self.clock()
         finished_stable = None
-        previous_actual = state.tcp_pose.copy()
-        previous_actual_time = self.clock()
+        pose_history = [(self.clock(), state.tcp_pose.copy())]
         first_send_time = last_send_time = None
         self.summary['virtual_time_s'] = 0.
         while self.clock()-began <= self.runtime_budget:
             state, raw, compensated, force, _ = self._observe('servo')
             observation_time = self.clock()
-            observed_dt = max(observation_time-previous_actual_time, 1e-12)
-            tcp_speed = float(np.linalg.norm(state.tcp_pose[:3]-previous_actual[:3])/observed_dt)
-            angular_speed = _rotation_error(rotvec_to_matrix(previous_actual[3:]), state.R_base_tcp)/observed_dt
-            previous_actual, previous_actual_time = state.tcp_pose.copy(), observation_time
+            pose_history.append((observation_time, state.tcp_pose.copy()))
+            while len(pose_history) > 2 and observation_time-pose_history[1][0] >= .2:
+                pose_history.pop(0)
+            window_motion = _window_pose_motion(pose_history)
             normal = self._normal(virtual)
             fn = float(force@normal)
             ft = float(np.linalg.norm(force-fn*normal))
@@ -452,8 +636,9 @@ class RealForceRunner:
             age = self.clock()-self._row['sample_time_s']
             if not 0 <= age <= self.guard.max_force_age_s:
                 raise RunStopped('Force sample expired before servoL')
-            if self.clock()-self._row['monotonic_s'] > .02:
-                raise RunStopped('Servo computation exceeded 20 ms')
+            self._check_dual_timing(self.clock()-self._row['monotonic_s'], 'compute_warn_count',
+                                    '_compute_warn_streak', 'Servo computation exceeded 30 ms',
+                                    'consecutive servo computations exceeded 20 ms')
             self._stats['servo_attempts'] += 1
             self._row['send_attempted'] = True
             if self.transport.servo_l(sent, dt=dt) is not True:
@@ -469,12 +654,16 @@ class RealForceRunner:
             self.core.sync_committed_offset(offset, velocity if decision['limited'] else self.core.velocity_m_s)
             self._log(sent_tcp=sent, committed_offset_m=offset, sent=True,
                       overrun_s=max(0., self.clock()-(tick+dt)))
-            if self.clock()-self._row['monotonic_s'] > .02:
-                raise RunStopped('servoL call exceeded 20 ms cycle budget')
+            self._check_dual_timing(self.clock()-self._row['monotonic_s'], 'cycle_warn_count',
+                                    '_cycle_warn_streak', 'servoL call exceeded 30 ms cycle budget',
+                                    'consecutive servoL cycle budgets exceeded 20 ms')
             if virtual >= self.trajectory.duration:
-                reached = (np.linalg.norm(state.tcp_pose[:3]-sent[:3]) < .0005
+                reached = (window_motion is not None
+                           and np.linalg.norm(state.tcp_pose[:3]-sent[:3]) < .0005
                            and _rotation_error(state.R_base_tcp, rotvec_to_matrix(sent[3:])) < np.deg2rad(.5)
-                           and np.max(np.abs(state.dq)) < .01 and tcp_speed < .001 and angular_speed < .01)
+                           and np.max(np.abs(state.dq)) < .01
+                           and window_motion[0] < .001 and window_motion[1] < .01
+                           and window_motion[2] < .0005 and window_motion[3] < np.deg2rad(.5))
                 finished_stable = (self.clock() if finished_stable is None else finished_stable) if reached else None
                 if finished_stable is not None and self.clock()-finished_stable >= .2:
                     return
@@ -487,7 +676,7 @@ class RealForceRunner:
                 raise RunStopped('Virtual clock stalled/limiting did not converge')
             self.summary['virtual_time_s'] = virtual
             tick += dt
-            self._wait_tick(tick)
+            tick = self._wait_tick(tick)
         raise RunStopped('Total servo runtime budget exhausted')
 
     def run(self):
@@ -512,6 +701,7 @@ class RealForceRunner:
                 keyboard_entered = True
             self.transport.connect()
             self.sensor.start()
+            self._start_status_display()
             self._precheck()
             self._wait_start()
             self.comp.reset_filter()
@@ -539,6 +729,10 @@ class RealForceRunner:
                 except Exception as exc:
                     self.summary['cleanup_errors'].append(name+': '+str(exc))
             self.summary['stop_confirmed'] = not bool(getattr(self.transport, 'stop_unconfirmed', True)) and not self.summary['cleanup_errors']
+            try:
+                self._stop_status_display()
+            except Exception:
+                pass
             if keyboard_entered:
                 try:
                     self.keyboard.__exit__(None, None, None)
@@ -568,6 +762,12 @@ def build_parser():
                           ('air-lift-m', 0.), ('t-start', 0.), ('t-end', None), ('speed-scale', .25)):
         parser.add_argument('--'+name, type=float, default=default)
     parser.add_argument('--keyboard', action='store_true')
+    parser.add_argument('--auto-start', action='store_true',
+                        help='With --keyboard, skip waiting for S after precheck; Space still stops')
+    parser.add_argument('--sensor-mode', choices=('stream', 'query'), default='stream',
+                        help='Kunwei acquisition mode; stream is the continuous 0x48 feed')
+    parser.add_argument('--deadband-n', type=float, default=None,
+                        help='Runtime force deadband in N; default keeps the calibration file value')
     return parser
 
 
@@ -578,12 +778,24 @@ def main(argv=None):
                           t_start=args.t_start, t_end=args.t_end, speed_scale=args.speed_scale)
     if not args.sensor_ip or not 1 <= args.sensor_port <= 65535:
         raise ValueError('Invalid sensor IP/port')
+    if args.auto_start and not args.keyboard:
+        raise ValueError('--auto-start requires --keyboard')
     execution = json.loads(args.execution_config.read_text(encoding='utf-8'))
+    compensator = GravityCompensator.load(args.gravity_calib)
+    if args.deadband_n is not None:
+        if not np.isfinite(args.deadband_n) or args.deadband_n < 0:
+            raise ValueError('--deadband-n must be finite and nonnegative')
+        compensator = GravityCompensator(
+            compensator.force_bias_sensor, g_world=compensator.g_world,
+            R_flange_sensor=compensator.R_flange_sensor, filter_order=compensator.filter_order,
+            cutoff_hz=compensator.cutoff_hz, deadband_N=args.deadband_n)
     runner = RealForceRunner(transport=URRTDETransport(args.robot_ip),
-        sensor=KunweiForceSensor(args.sensor_ip, args.sensor_port), trajectory=TrajectoryLoader(args.trajectory),
-        compensator=GravityCompensator.load(args.gravity_calib), gravity_calib=args.gravity_calib,
+        sensor=KunweiForceSensor(args.sensor_ip, args.sensor_port, mode=args.sensor_mode),
+        trajectory=TrajectoryLoader(args.trajectory),
+        compensator=compensator, gravity_calib=args.gravity_calib,
         execution_config=execution, out=args.out, config=config,
-        keyboard=KeyboardControl() if args.keyboard else None)
+        keyboard=KeyboardControl() if args.keyboard else None,
+        deadband_override_N=args.deadband_n, auto_start=args.auto_start)
     summary = runner.run()
     print(json.dumps(summary, ensure_ascii=False, allow_nan=False))
     return 0 if summary['status'] == 'completed' else 2

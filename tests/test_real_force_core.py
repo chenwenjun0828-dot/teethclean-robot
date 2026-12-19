@@ -376,6 +376,10 @@ class SensorTests(unittest.TestCase):
         self.sensor.start()
         self.assertEqual(self.socket.address, ('192.168.50.25', 5152))
         self.assertIn((socket.IPPROTO_TCP, socket.TCP_NODELAY, 1), self.socket.options)
+        self.assertIn(.1, self.socket.timeouts)
+        self.assertNotIn(.01, self.socket.timeouts)
+        if hasattr(socket, 'TCP_QUICKACK'):
+            self.assertIn((socket.IPPROTO_TCP, socket.TCP_QUICKACK, 1), self.socket.options)
         self.assertEqual(self.socket.sent, [KunweiForceSensor.START])
         self.assertTrue(self.sensor._thread.daemon)
         with self.assertRaises(RuntimeError):
@@ -454,7 +458,7 @@ class QuerySocket(FakeSocket):
         self.queries += 1
         if self.queries == 1:
             return
-        if self.bad_at is not None and self.queries >= self.bad_at:
+        if self.bad_at is not None and self.queries == self.bad_at:
             self.chunks.put(b'\x48\xaa'+b'\x00'*24+b'\x0d\x0a')
             return
         frame = b'\x49\xaa'+struct.pack('<ffffff', float(self.queries), 1, 2, 3, 4, 5)+b'\x0d\x0a'
@@ -492,6 +496,9 @@ class QuerySensorTests(unittest.TestCase):
         sample = self.sensor.get_latest_sample()
         self.assertEqual(sample['wrench'].shape, (6,))
         self.assertGreaterEqual(sample['wrench'][0], 2.)
+        self.assertIn(.01, self.socket.timeouts)
+        if hasattr(socket, 'TCP_QUICKACK'):
+            self.assertIn((socket.IPPROTO_TCP, socket.TCP_QUICKACK, 1), self.socket.options)
         self.sensor.stop()
         self.assertEqual(self.socket.sent[-1], KunweiForceSensor.STOP)
         self.assertIsNone(self.sensor.get_latest_sample())
@@ -499,9 +506,38 @@ class QuerySensorTests(unittest.TestCase):
     def test_bad_query_frame_is_not_published(self):
         self.socket.bad_at = 3
         self.sensor.start()
-        self.wait_for(lambda: self.sensor.last_error is not None)
-        self.assertIn('Invalid Kunwei query frame', self.sensor.last_error)
-        np.testing.assert_array_equal(self.sensor.get_latest_force(), [2, 1, 2, 3, 4, 5])
+        self.wait_for(lambda: self.sensor.get_latest_force() is not None and
+                      self.sensor.get_latest_force()[0] >= 4.)
+        self.assertIsNone(self.sensor.last_error)
+        self.assertTrue(self.sensor.running)
+        self.assertGreaterEqual(self.sensor.resync_count, 1)
+        self.assertNotEqual(self.sensor.get_latest_force()[0], 3.)
+
+    def test_query_timeout_requeries_without_stopping(self):
+        self.sensor.start()
+        self.wait_for(lambda: self.sensor.get_latest_sample() is not None)
+        self.socket.reply = False
+        self.wait_for(lambda: self.sensor.timeout_requery_count >= 1)
+        self.socket.reply = True
+        before = self.sensor.get_latest_sample()['timestamp_monotonic_s']
+        self.wait_for(lambda: self.sensor.get_latest_sample()['timestamp_monotonic_s'] > before)
+        self.assertIsNone(self.sensor.last_error)
+        self.assertTrue(self.sensor.running)
+
+    def test_query_partial_frame_timeout_then_recovers(self):
+        self.sensor.start()
+        self.wait_for(lambda: self.sensor.get_latest_sample() is not None)
+        self.socket.reply = False
+        time.sleep(.02)
+        before = self.sensor.get_latest_sample()['timestamp_monotonic_s']
+        self.socket.chunks.put(b'\x49\xaa'+b'\x00'*8)
+        self.wait_for(lambda: self.sensor.resync_count >= 1 and
+                      self.sensor.timeout_requery_count >= 1)
+        self.socket.chunks.put(b'\x49\xaa'+struct.pack('<ffffff', 9, 1, 2, 3, 4, 5)+b'\x0d\x0a')
+        self.wait_for(lambda: self.sensor.get_latest_sample()['timestamp_monotonic_s'] > before and
+                      self.sensor.get_latest_force()[0] == 9.)
+        self.assertIsNone(self.sensor.last_error)
+        self.assertTrue(self.sensor.running)
 
     def test_second_warmup_timeout_closes_socket(self):
         silent = QuerySocket(reply=False)

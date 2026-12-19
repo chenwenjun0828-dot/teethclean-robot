@@ -1,0 +1,75 @@
+{
+  "figure": "docs/images/tooth9_segment_trajectory.png",
+  "session": "20261217_231538",
+  "jaw": "mandibular",
+  "region": "outer_front",
+  "tooth_id": 9,
+  "neighbors_along_outer_front": [
+    10,
+    9,
+    1
+  ],
+  "curve_parameter_m": [
+    0.020676205872051073,
+    0.030501660506217585
+  ],
+  "tooth9_curve_arc_mm": 9.866823393613203,
+  "tooth9_curve_points": 85,
+  "whole_tooth_executed": false,
+  "planned_curve_coverage_mm": 8.443624671864898,
+  "uncovered_tooth9_tail_mm": 1.4231987217483075,
+  "contact_tangent_plane_mm": {
+    "tooth9_contact_0p5N_5": 5.724937716409281,
+    "tooth9_contact_0p8N_1": 6.026879914527354,
+    "tooth9_ultrasonic_0p5N_1": 5.8387341410749665,
+    "tooth9_ultrasonic_0p8N_1": 6.036134385672767
+  },
+  "contact_along_tooth9_chord_tangent_mm": {
+    "tooth9_contact_0p5N_5": 5.694271812362892,
+    "tooth9_contact_0p8N_1": 6.273670862645107,
+    "tooth9_ultrasonic_0p5N_1": 5.877034303200298,
+    "tooth9_ultrasonic_0p8N_1": 6.313926414617684
+  },
+  "deprecated_curve_parameter_span_mm": {
+    "tooth9_contact_0p5N_5": 7.74931136287919,
+    "tooth9_contact_0p8N_1": 7.9430286273065045,
+    "tooth9_ultrasonic_0p5N_1": 7.798142418978071,
+    "tooth9_ultrasonic_0p8N_1": 7.931467482998901
+  },
+  "trajectory_path": "outputs/tooth9_prep/standoff_0mm/trajectory.json",
+  "trajectory_sha256": "e472c42b91ddf676a5ad64d62a4c8099c1cfd8b04968f9534502e3c89a2b2878",
+  "parent_trajectory": "outputs/offline_unverified/standoff_0mm/trajectory.json",
+  "parent_sha256": "8020b46d6a556c98d916bbc28490b1d0ad8cab27e36494ab223a3b1a2978f827",
+  "source_window_s": [
+    29.973397684,
+    38.901542732
+  ],
+  "source_index": [
+    4311,
+    5726
+  ],
+  "planned_tcp_arc_mm": 8.882302166042907,
+  "planned_start_tcp_m": [
+    0.45257193650013183,
+    -0.5399385234678108,
+    0.15688207547785935
+  ],
+  "planned_end_tcp_m": [
+    0.45336833798544235,
+    -0.5465575776561493,
+    0.15692375981090217
+  ],
+  "normal_base": [
+    -0.8958462383741242,
+    0.08470334723328758,
+    0.4362165289834957
+  ],
+  "executed_runs": [
+    "outputs/tooth9_contact_0p5N_5",
+    "outputs/tooth9_contact_0p8N_1",
+    "outputs/tooth9_ultrasonic_0p5N_1",
+    "outputs/tooth9_ultrasonic_0p8N_1"
+  ],
+  "coordinate_frame": "controller_base / planning_world, meters; figure axes in millimeters",
+  "note": "未跑完整颗牙 9。8.882 mm 是规划 TCP 折线长度。贴牙后切平面净位移约 5.73–6.04 mm，沿牙 9 弦切向约 5.69–6.31 mm。此前 7.75–7.94 mm 是曲线参数跨度，不是净切向位移。"
+}

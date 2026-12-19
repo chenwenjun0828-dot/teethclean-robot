@@ -54,5 +54,25 @@
   "execution_report.json": {
     "source": "outputs/pregithub_20261111/pipeline_front/tracking/execution_report.json",
     "sha256": "91251bee162c19e045da2d4e366e6ca81193680b037ac137c9b94e6eb044b69b"
+  },
+  "tooth9_fn_tracking.png": {
+    "source": "outputs/tooth9_archive_figs/fig1_fn_tracking_comparison.png",
+    "sha256": "231225e32888d5be003636837952627faafac9113fd6a934d23f65f7483a4ce3"
+  },
+  "tooth9_offset_margin.png": {
+    "source": "outputs/tooth9_archive_figs/fig2_offset_and_margin.png",
+    "sha256": "289ab702bcbf8012936298cf74577771af7cf8cd225add7db717ae50e9c2eeca"
+  },
+  "tooth9_tangent_force.png": {
+    "source": "outputs/tooth9_archive_figs/fig3_ft_and_raw_force_peak.png",
+    "sha256": "ab6d8e5f7e206e302aba2760d0f537231dd3c77180e8342a82d407dac991f619"
+  },
+  "tooth9_arc_overview.png": {
+    "source": "outputs/tooth9_archive_figs/fig4_tooth9_arc_overview.png",
+    "sha256": "d17e0acaced5e3df0b354ec73f05c11b9120b944129dc4b8bccd2b7961b3294c"
+  },
+  "tooth9_segment_trajectory.png": {
+    "source": "outputs/tooth9_archive_figs/fig5_tooth9_segment_and_trajectory.png",
+    "sha256": "bc027edab059a0d15e4b2d394b3efde63d002bf1d03d903003e512305a2e3763"
   }
 }

@@ -19,7 +19,8 @@ result = core.step(normal_force_N=1.2, tangent_force_N=0.1, dt=0.002)
 `step` 要求有限输入和 `0 < dt <= 0.02 s`，异常输入抛出 ValueError 且不更新状态。
 
 `AdmittanceConfig` 集中管理参数。质量 5 kg、阻尼 300 N·s/m、滤波 5 ms，
-速度不超过 2 mm/s、加速度 0.05 m/s²、偏移不超过 ±3 mm；碰到偏移界时速度归零。
+速度不超过 2 mm/s、加速度 0.05 m/s²、偏移默认不超过 ±3 mm；碰到偏移界时速度归零。
+真机入口可在已审核 execution-config 中用可选字段 `max_displacement_m` 覆盖该行程上限；缺省仍为 0.003 m。CLI 不提供该参数。
 本核心不维护虚拟时钟：调用方按 `t += result['feed_scale'] * dt` 推进名义轨迹。
 
 切向力 0.5–1.5 N 和合力 1.8–2.5 N 分别降速，取较小缩放。
@@ -32,16 +33,20 @@ result = core.step(normal_force_N=1.2, tangent_force_N=0.1, dt=0.002)
 
 `from control.hardware import KunweiForceSensor`。构造不联网；只有显式 `start()` 连接
 默认 `192.168.50.25:5152`。`stop()` 关闭连接和接收线程，可重复调用。
-默认 `mode='stream'` 发送 `48 AA 0D 0A` 连续流。`mode='query'` 先发送停止命令并清空
-缓冲，做两次 `49 AA 0D 0A` 预热；之后每隔 8 ms 发送一次询问、不等上一帧回复，同时持续
-读满并校验 28 字节帧。现有调用方不传 `mode` 时行为不变。
+默认 `mode='stream'` 发送 `48 AA 0D 0A` 连续流，读超时保持 100 ms。`mode='query'` 先发送停止命令并清空
+缓冲，做两次 `49 AA 0D 0A` 预热；之后每隔 8 ms 发送一次询问、不等上一帧回复。预热仍用构造时的读超时，
+进入运行循环后读超时改为 10 ms。现场只读探测确认 query 回包帧头为 `49 AA`、帧尾为 `0D 0A`。
+运行循环按该帧头同步；超时、半帧或错帧时丢弃残包并立刻再发一次 `0x49`，采集线程继续运行。
+现有调用方不传 `mode` 时行为不变。
 已启动时再次 start 抛出 RuntimeError；断流不自动重连，必须 stop 后重新 start。
+连接时保持 `TCP_NODELAY`；Linux 下每次成功 `recv` 后重设 `TCP_QUICKACK=1`。
 
 `get_latest_sample()` 返回 None 或
 `{'wrench': numpy_array_of_six_channels, 'timestamp_monotonic_s': float}`；
 `get_latest_force()` 返回六轴数组副本或 None。`last_error` 提供接收/连接异常，`running`
-报告线程状态。断开不刷新旧时间戳，stop/restart 清空旧样本。
-28 字节协议使用 `48 AA` 帧头、24 字节 `<ffffff` 载荷和 `0D 0A` 帧尾；无独立 CRC。
+报告线程状态。`timeout_requery_count` 和 `resync_count` 分别累计 query 运行期超时重查次数和重同步次数。
+断开不刷新旧时间戳，stop/restart 清空旧样本。
+stream 帧头为 `48 AA`，query 帧头为 `49 AA`；两者都是 24 字节 `<ffffff` 载荷和 `0D 0A` 帧尾，无独立 CRC。
 非有限载荷会如实发布，供护栏急停，不能静默回退到旧的有限力值。
 
 驱动只提供传感器原始单位/轴向。所提供参考脚本的示例标注了 Kg；本步不据此推定换算系数。
@@ -133,7 +138,10 @@ servo_l/servo_j 默认周期 .008 s、lookahead .1 s、gain 300。实际循环�
 emergency_stop 首先锁存软件故障，尝试 servoStop、stopL，moveJ 模式额外调用 stopJ；
 并发在途指令返回后再次落实停止。后续运动被拒绝，停止请求不等待运动派发锁。
 disconnect 先停止，检查持续更新的关节速度 <.01 rad/s、TCP 线速度 <.001 m/s，稳定 .2 s，
-最多等待 5 s，再 stopScript、断开控制/接收接口。失败仍尝试所有清理，抛 stop_unconfirmed。
+最多等待 5 s，再 stopScript、断开控制/接收接口。若 `servoStop` 已接受且 RTDE 读到
+`max(|dq|) < 0.01 rad/s`，控制器拒绝冗余的 `stopL`/`stopScript` 只记信息日志，不升格为
+`stop_unconfirmed`。读不到静止状态或 `dq` 未归零时，这类拒绝仍报 `stop_unconfirmed`。
+其他失败仍尝试所有清理，抛 stop_unconfirmed。
 成功 disconnect 也保留软件停止锁存；重新连接不会自动允许运动。
 reset_emergency_stop 必须显式调用，有未解决停止错误、无新鲜停稳反馈或确认中出现新停止
 请求时拒绝复位。SDK 内部调用可能阻塞，以上超时无法中断一个卡在 SDK 内部的调用；
@@ -213,15 +221,22 @@ python -m control.real_force.run_real_force --help
 # 只有完成坐标/工具/单位/轨迹与进场路径核验后，才在现场使用此入口：
 python -m control.real_force.run_real_force \
   --robot-ip ROBOT_IP --sensor-ip 192.168.50.25 --sensor-port 5152 \
+  --sensor-mode query --deadband-n 0.10 \
   --trajectory APPROVED_TRAJECTORY.json --gravity-calib GRAVITY_CALIB.json \
   --execution-config REVIEWED_EXECUTION.json \
   --out outputs/new_air_run --rate-hz 125 --target-force-n 0 \
   --emergency-force-n 3.5 --air-lift-m 0.02 \
-  --t-start 1.0 --t-end 3.0 --speed-scale 0.25 --keyboard
+  --t-start 1.0 --t-end 3.0 --speed-scale 0.25 --keyboard --auto-start
 ```
+
+`--sensor-mode` 默认 `stream`；现场已验证的坤维采集使用 `query`。`--deadband-n` 只覆盖本次运行的补偿死区，不改写标定文件；未给出时沿用标定文件中的 `deadband_N`。硬急停仍检查未滤波、无死区补偿力。导纳阻尼保持 `300 N·s/m`。
 
 路径、截段时间和 IP 为现场输入；out 必须不存在，运行不会覆盖旧日志。
 `--keyboard` 复用既有 KeyboardControl：预检后按 S 开始，Space/EOF/监听异常停止且不续跑。
+`--auto-start` 必须与 `--keyboard` 同时使用；预检 0.5 s 通过后不再等待 S，直接对齐并进入伺服，空格仍可随时停机。
+进入伺服时打印一次 `>>> SERVO RUNNING: 可轻推手柄，按空格停止 <<<`。
+独立后台线程每 150 ms 用 `\r` 刷新阶段、虚拟时间、补偿力/力矩、法向力和原始合力；伺服循环不在该路径同步打印。
+退出前显示线程补一个换行，避免 JSON 摘要粘在刷新行后面。
 等待 S、查询与异步 moveJ 对齐期间也检查停止事件和力反馈。无 --keyboard 时预检通过后直接对齐。
 键盘沿用原监听器，输入轮询与 SDK 内部阻塞可能带来延迟，不能将 Space 当作实体急停。
 
@@ -239,6 +254,7 @@ python -m control.real_force.run_real_force \
 | active_tcp_offset | `[x,y,z,rx,ry,rz]`，m/rad，须与控制器 active TCP 一致 |
 | force_scale_to_n / torque_scale_to_nm | 设备原始单位→N / N·m，各自独立的正系数 |
 | max_entry_distance_m | 已审核进场路径允许的最大平移距离；同时检查实际累计进场位移 |
+| max_displacement_m | 可选，导纳法向行程上限，单位 m；缺省 0.003。须为正有限值 |
 | normal_base | AIR 模式中显式给出的 base 系外法向单位向量 |
 | lift_direction_base | air-lift-m>0 时必填，base 系经确认的安全抬升方向单位向量 |
 | normal_reference | contact 模式用：source_evidence、frame=planning_world、原轨迹 times_s 和单位 vectors |
@@ -274,9 +290,9 @@ moveJ 轨迹是关节运动，不保证器械走直线，必须有单独现场�
 伺服阶段把名义 TCP、抬升和法向偏移合成后再过护栏。最终每拍位置范数/法向增量限 .3 mm，
 姿态增量 >.5° 则停止；四元数转轴角选择接近上次命令的等价分支。内部状态同步到已发送偏移，
 限幅拍冻结名义时间；持续不推进超过 5 s 停止。正常按 `dt*speed_scale*feed_scale` 推进时间。
-末端需实际下发并根据后续实际 TCP/q 反馈持续确认到位、停稳，接受请求本身不算完成。
+末端需实际下发并根据后续实际 TCP/q 反馈持续确认到位、停稳，接受请求本身不算完成。停稳要求位置误差 < 0.5 mm、姿态误差 < 0.5°、`dq < 0.01`，并用最近 0.2 s 窗口的首尾位移/转角计算线速度 < 1 mm/s、角速度 < 0.01 rad/s，同时窗口位置包络 < 0.5 mm、姿态包络 < 0.5°；窗口未满不判定停稳。
 
-使用绝对单调 deadline，不补发积压点。观测间隔/单拍 SDK 或计算时间超过 20 ms 停止；
+未超拍时沿用绝对单调 deadline，不补发积压点。若本拍结束时 `now > deadline` 且未触发停机，则把当前拍基准重置为 `now`，下一拍 deadline 为 `now+dt`，避免微小超拍沿绝对时刻表累加后误停。连续循环内的观测间隔、单次状态/力读取、伺服计算、`servoL` 周期和 deadline 超时均采用同一套双层护栏：单拍超过 30 ms 立即停止；落在 20–30 ms 时分别记入 `interval_warn_count` / `read_warn_count` / `compute_warn_count` / `cycle_warn_count` / `deadline_warn_count` 并继续，连续 2 拍超过 20 ms 立即停止。进入第一次 `alignment_check` 前、完成 active TCP / IK / FK 查询后进入第二次 `alignment_check` 前，以及 `moveJ` 返回后进入 `alignment` 循环前，重置间隔计时；这些切换首拍仍检查力帧龄 30 ms 和 3.5 N 急停。`servo` 首拍不重置间隔计时。进入伺服主循环前关闭 GC，退出时恢复。力帧龄 30 ms 保持不变；
 总伺服时间预算默认 `duration/speed_scale*5+30 s`，SDK 内部卡死仍无法由 Python 可靠打断。
 Python 注入 RunnerConfig 可设置预算/预检残余阈值；CLI 不暴露绕过保护的开关。
 

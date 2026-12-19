@@ -206,10 +206,33 @@ class TransportTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'not accepted'):
             self.transport.servo_l(np.zeros(6))
         self.assertTrue(self.transport.emergency_stopped)
+        self.receive.dq = np.ones(6)
         self.control.fail['stopL'] = False
         self.transport.emergency_stop('retry')
         with self.assertRaisesRegex(RuntimeError, 'unresolved'):
             self.transport.reset_emergency_stop()
+
+    def test_stationary_redundant_stop_reject_does_not_raise(self):
+        self.transport.connect('mock')
+        self.control.fail['stopL'] = False
+        self.control.fail['stopScript'] = False
+        self.transport.disconnect()
+        self.assertFalse(self.transport.stop_unconfirmed)
+        self.assertEqual(self.transport.stop_errors, [])
+        self.assertTrue(any(item.startswith('stopL:') for item in self.transport.stop_info))
+        self.assertTrue(any(item.startswith('stopScript:') for item in self.transport.stop_info))
+        self.assertFalse(self.receive.connected)
+
+    def test_moving_redundant_stop_reject_still_unconfirmed(self):
+        self.transport.connect('mock')
+        self.receive.dq = np.ones(6)
+        self.control.fail['stopL'] = False
+        self.control.fail['stopScript'] = False
+        with self.assertRaisesRegex(RuntimeError, 'stop_unconfirmed'):
+            self.transport.disconnect()
+        self.assertTrue(self.transport.stop_unconfirmed)
+        self.assertTrue(any(item.startswith('stopL:') for item in self.transport.stop_errors))
+        self.assertFalse(self.receive.connected)
 
     def test_stale_or_moving_feedback_never_confirms_stop(self):
         for mode in ('freeze', 'dq', 'speed'):

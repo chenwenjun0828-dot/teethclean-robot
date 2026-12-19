@@ -17,6 +17,11 @@ PNG 随文档提交，不要求 GitHub 读者先运行程序。
 | `position_control.png` | 本轮独立 `control.position` 执行 CSV 的实际跟踪误差 |
 | `force_control.png` | 前区力控保护停止时的原始曲线，未通过牙面接触验收 |
 | `force_benchmark.png` | 通过的独立 1 N 球-平面组件基准，不代表牙面轨迹通过 |
+| `tooth9_fn_tracking.png` | 2026-12-19 牙 9 真机四轮定档运行的 Fn 跟踪与接触段分布 |
+| `tooth9_offset_margin.png` | 同批运行的法向位移与剩余行程 |
+| `tooth9_tangent_force.png` | 同批运行的切向力、减速占比与原力峰值余量 |
+| `tooth9_arc_overview.png` | 牙 9 局部弧段、外法向、退开位与接触终点 |
+| `tooth9_segment_trajectory.png` | 牙 9 唇侧局部弧段、规划轨迹与贴牙后实际 TCP |
 
 ## 重建
 

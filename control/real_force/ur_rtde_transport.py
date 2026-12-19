@@ -4,12 +4,15 @@ Software E_STOP cannot replace a robot safety stop. SDK calls can block; this
 adapter does not claim hard realtime or atomic snapshots across receive getters.
 """
 from dataclasses import dataclass, field
+import logging
 import threading
 import time
 
 import numpy as np
 
 from control.hardware.protocol import HardwareState
+
+logger = logging.getLogger(__name__)
 
 
 def finite_vector(value, count, name):
@@ -69,7 +72,9 @@ class URRTDETransport:
         self._mode = None
         self.stop_reason = ''
         self.stop_errors = []
+        self.stop_info = []
         self.stop_unconfirmed = False
+        self._servo_stop_ok = False
         self.stop_timeout_s, self.settle_s = stop_timeout_s, settle_s
         self._clock, self._sleep = clock, sleep
 
@@ -196,15 +201,39 @@ class URRTDETransport:
     def command_joint_velocity(self, velocity_rad_s):
         raise NotImplementedError('Joint velocity commands are outside this transport scope')
 
+    def _robot_is_stationary(self):
+        try:
+            if self._receive is None or not self._receive.isConnected():
+                return False
+            dq = finite_vector(self._receive.getActualQd(), 6, 'stop dq')
+            return bool(np.max(np.abs(dq)) < .01)
+        except Exception:
+            return False
+
+    def _record_stop_rejection(self, name, exc, errors):
+        message = name+': '+str(exc)
+        if name in ('stopL', 'stopScript') and self._servo_stop_ok and self._robot_is_stationary():
+            self.stop_info.append(message)
+            logger.info('redundant %s rejected while stationary after servoStop: %s', name, exc)
+            return
+        errors.append(message)
+
     def _stop_motion(self):
         errors = []
         if self._control is not None:
-            for name in ('servoStop', 'stopL') + (('stopJ',) if self._mode == 'moveJ' else ()):
+            try:
+                if self._control.servoStop() is not True:
+                    raise RuntimeError('stop was not accepted')
+                self._servo_stop_ok = True
+            except Exception as exc:
+                self._servo_stop_ok = False
+                errors.append('servoStop: '+str(exc))
+            for name in ('stopL',) + (('stopJ',) if self._mode == 'moveJ' else ()):
                 try:
                     if getattr(self._control, name)() is not True:
                         raise RuntimeError('stop was not accepted')
                 except Exception as exc:
-                    errors.append(name+': '+str(exc))
+                    self._record_stop_rejection(name, exc, errors)
         self.stop_errors.extend(errors)
         return errors
 
@@ -282,7 +311,7 @@ class URRTDETransport:
                 if self._control.stopScript() is not True:
                     raise RuntimeError('stopScript was not accepted')
             except Exception as exc:
-                errors.append('stopScript: '+str(exc))
+                self._record_stop_rejection('stopScript', exc, errors)
         for name in ('_control', '_receive'):
             interface = getattr(self, name)
             if interface is not None:

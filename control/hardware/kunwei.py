@@ -15,7 +15,12 @@ class KunweiForceSensor:
     START = b'\x48\xaa\x0d\x0a'
     STOP = b'\x43\xaa\x0d\x0a'
     QUERY = b'\x49\xaa\x0d\x0a'
+    QUERY_HEADER = b'\x49\xaa'
+    STREAM_HEADER = b'\x48\xaa'
+    FRAME_TAIL = b'\x0d\x0a'
+    FRAME_SIZE = 28
     QUERY_PERIOD_S = 0.008
+    QUERY_READ_TIMEOUT_S = 0.010
 
     def __init__(self, ip='192.168.50.25', port=5152, *, connect_timeout_s=3.,
                  read_timeout_s=.1, mode='stream'):
@@ -35,11 +40,23 @@ class KunweiForceSensor:
         self._thread = None
         self._sample = None
         self._last_error = None
+        self._timeout_requery_count = 0
+        self._resync_count = 0
 
     @property
     def last_error(self):
         with self._lock:
             return self._last_error
+
+    @property
+    def timeout_requery_count(self):
+        with self._lock:
+            return self._timeout_requery_count
+
+    @property
+    def resync_count(self):
+        with self._lock:
+            return self._resync_count
 
     @property
     def running(self):
@@ -53,15 +70,19 @@ class KunweiForceSensor:
             with self._lock:
                 self._sample = None
                 self._last_error = None
+                self._timeout_requery_count = 0
+                self._resync_count = 0
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             try:
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 sock.settimeout(self.connect_timeout_s)
                 sock.connect((self.ip, self.port))
+                self._enable_quickack(sock)
                 sock.settimeout(self.read_timeout_s)
                 self._stop_event.clear()
                 if self.mode == 'query':
                     self._prepare_query(sock)
+                    sock.settimeout(self.QUERY_READ_TIMEOUT_S)
                     loop = self._query_loop
                 else:
                     sock.sendall(self.START)
@@ -77,27 +98,42 @@ class KunweiForceSensor:
                     self._last_error = str(exc)
                 raise
 
+    def _enable_quickack(self, sock):
+        quickack = getattr(socket, 'TCP_QUICKACK', None)
+        if quickack is None:
+            return
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, quickack, 1)
+        except OSError:
+            pass
+
+    def _recv_chunk(self, sock, size):
+        chunk = sock.recv(size)
+        if chunk:
+            self._enable_quickack(sock)
+        return chunk
+
     def _recv_loop(self, sock):
         buffer = b''
         try:
             while not self._stop_event.is_set():
                 try:
-                    chunk = sock.recv(4096)
+                    chunk = self._recv_chunk(sock, 4096)
                 except socket.timeout:
                     continue
                 if not chunk:
                     raise ConnectionError('Kunwei sensor stream disconnected')
                 buffer += chunk
                 while buffer:
-                    index = buffer.find(b'\x48\xaa')
+                    index = buffer.find(self.STREAM_HEADER)
                     if index < 0:
                         # Retain a possible split header across recv boundaries.
-                        buffer = buffer[-1:] if buffer.endswith(b'\x48') else b''
+                        buffer = buffer[-1:] if buffer.endswith(self.STREAM_HEADER[:1]) else b''
                         break
                     buffer = buffer[index:]
-                    if len(buffer) < 28:
+                    if len(buffer) < self.FRAME_SIZE:
                         break
-                    if buffer[26:28] != b'\x0d\x0a':
+                    if buffer[26:28] != self.FRAME_TAIL:
                         buffer = buffer[2:]
                         continue
                     wrench = np.array(struct.unpack('<ffffff', buffer[2:26]))
@@ -106,7 +142,7 @@ class KunweiForceSensor:
                         # silently retaining a previous finite frame is unsafe.
                         self._sample = {'wrench': wrench,
                                         'timestamp_monotonic_s': time.monotonic()}
-                    buffer = buffer[28:]
+                    buffer = buffer[self.FRAME_SIZE:]
         except Exception as exc:
             if not self._stop_event.is_set():
                 with self._lock:
@@ -123,7 +159,7 @@ class KunweiForceSensor:
             with self._send_lock:
                 sock.sendall(self.QUERY)
             try:
-                frame = self._read_exact(sock, 28)
+                frame = self._read_exact(sock, self.FRAME_SIZE)
             except socket.timeout:
                 # The first query after power-up only starts the 1000 Hz refresh.
                 if attempt == 0:
@@ -135,7 +171,7 @@ class KunweiForceSensor:
         deadline = time.monotonic()+self.connect_timeout_s
         while time.monotonic() < deadline:
             try:
-                chunk = sock.recv(4096)
+                chunk = self._recv_chunk(sock, 4096)
             except socket.timeout:
                 return
             if not chunk:
@@ -145,14 +181,15 @@ class KunweiForceSensor:
     def _read_exact(self, sock, size):
         buffer = b''
         while len(buffer) < size:
-            chunk = sock.recv(size-len(buffer))
+            chunk = self._recv_chunk(sock, size-len(buffer))
             if not chunk:
                 raise ConnectionError('Kunwei sensor stream disconnected')
             buffer += chunk
         return buffer
 
     def _validated_query_frame(self, frame):
-        if len(frame) != 28 or frame[:2] != self.QUERY[:2] or frame[26:28] != b'\x0d\x0a':
+        if (len(frame) != self.FRAME_SIZE or frame[:2] != self.QUERY_HEADER
+                or frame[26:28] != self.FRAME_TAIL):
             raise ValueError('Invalid Kunwei query frame')
         return frame
 
@@ -187,17 +224,67 @@ class KunweiForceSensor:
             reader.join(timeout=self.read_timeout_s+1.)
 
     def _query_read_loop(self, sock):
+        buffer = b''
         try:
             while not self._stop_event.is_set():
                 try:
-                    frame = self._read_exact(sock, 28)
+                    chunk = self._recv_chunk(sock, 4096)
                 except socket.timeout:
+                    if buffer:
+                        buffer = b''
+                        self._count_resync()
+                    self._requery_after_timeout(sock)
                     continue
-                self._publish(self._validated_query_frame(frame))
+                if not chunk:
+                    raise ConnectionError('Kunwei sensor stream disconnected')
+                buffer += chunk
+                buffer = self._consume_query_frames(sock, buffer)
         except Exception as exc:
             self._note_query_error(exc)
         finally:
             self._stop_event.set()
+
+    def _consume_query_frames(self, sock, buffer):
+        while buffer:
+            index = buffer.find(self.QUERY_HEADER)
+            if index < 0:
+                keep = buffer[-1:] if buffer.endswith(self.QUERY_HEADER[:1]) else b''
+                if len(buffer) > len(keep):
+                    self._count_resync()
+                    self._send_query(sock)
+                return keep
+            if index > 0:
+                buffer = buffer[index:]
+                self._count_resync()
+            if len(buffer) < self.FRAME_SIZE:
+                return buffer
+            if buffer[26:28] != self.FRAME_TAIL:
+                buffer = buffer[1:]
+                self._count_resync()
+                self._send_query(sock)
+                continue
+            self._publish(buffer[:self.FRAME_SIZE])
+            buffer = buffer[self.FRAME_SIZE:]
+        return buffer
+
+    def _send_query(self, sock):
+        if self._stop_event.is_set():
+            return
+        with self._send_lock:
+            if self._stop_event.is_set():
+                return
+            sock.sendall(self.QUERY)
+
+    def _requery_after_timeout(self, sock):
+        self._send_query(sock)
+        if self._stop_event.is_set():
+            return
+        with self._lock:
+            self._timeout_requery_count += 1
+
+    def _count_resync(self):
+        with self._lock:
+            self._resync_count += 1
 
     def _note_query_error(self, exc):
         if self._stop_event.is_set():

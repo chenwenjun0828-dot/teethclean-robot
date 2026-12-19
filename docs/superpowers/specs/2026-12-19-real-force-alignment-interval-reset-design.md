@@ -1,0 +1,11 @@
+# 对齐切换首拍重置观测间隔计时
+- 状态：已批准
+- 问题与目标：阶段 2 首次真机空中试手在第二次预检结束后进入 `alignment_check` 第 1 拍时，因观测间隔 33.9 ms > 20 ms 停机，未下发运动。预检循环本身稳定在约 8 ms。`_precheck()` 成功后直接返回，不走 `_wait_tick()`，但 `_observe()` 仍用上一拍 `_last_read_clock` 做 20 ms 间隔检查。目标是消除该切换误报，同时保持连续循环内的 20 ms 间隔检查，以及 30 ms 力帧龄、3.5 N 急停和 20 ms 单次读取检查。
+- 范围：仅改 `control/real_force/run_real_force.py`、对应 README 和 `tests/test_real_force_loop.py`。不改 `stop_unconfirmed`，不放宽 30 ms / 3.5 N / 20 ms 读取上限，本轮不下发机械臂运动。
+- 设计：`_align()` 在第一次 `_observe('alignment_check')` 前设置 `_last_read_clock = None`。该切换首拍仍检查力帧龄 ≤ 30 ms、单次读取 ≤ 20 ms 与 3.5 N 急停。`precheck` / `waiting_start` / `alignment` / `servo` 连续循环内的 >20 ms 间隔检查保持不变。
+- 选择依据：开发者明确批准方案二，即进入对齐前重置间隔计时，而不是在切换后补 8 ms 节拍。
+- 兼容性与风险：连续闭环节拍保护不变。对齐前 IK/FK 查询若超过 20 ms，随后的第二次 `alignment_check` 仍会按间隔检查停机。
+- 实施步骤：重置计时；补充“切换空档 >20 ms 不误报”和“连续循环 >20 ms 仍停机”测试；跑离线回归。
+- 验证与验收：`python -m unittest tests.test_real_force_core tests.test_real_force_transport_gravity tests.test_real_force_loop tests.test_keyboard_hardware -q` 全部通过。不连接机器人。
+- 回退方式：撤回本次 runner、README 和测试改动。
+- 审核记录：2026-12-19，本会话开发者 qy 批准最小修复方案，第 3 步采用方案二：进入 `alignment_check` 前重置 `_last_read_clock`。`stop_unconfirmed` 本轮不改。

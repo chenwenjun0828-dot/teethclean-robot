@@ -3,11 +3,13 @@ import copy
 import csv
 from dataclasses import replace
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -223,7 +225,8 @@ class LoopTests(unittest.TestCase):
     def create(self, **kwargs):
         options = dict(transport=self.robot, sensor=self.sensor, trajectory=TrajectoryLoader(self.path),
                        compensator=self.model, gravity_calib=self.calib, execution_config=self.execution,
-                       out=self.root/'run', config=self.config, clock=self.clock, wait=self.clock.wait, mock_mode=True)
+                       out=self.root/'run', config=self.config, clock=self.clock, wait=self.clock.wait, mock_mode=True,
+                       status_stream=io.StringIO())
         options.update(kwargs)
         self.runner = RealForceRunner(**options)
         return self.runner
@@ -234,6 +237,104 @@ class LoopTests(unittest.TestCase):
     def rows(self):
         with (self.root/'run'/'force_loop_trace.csv').open() as stream:
             return list(csv.DictReader(stream))
+
+    def test_alignment_entry_gap_over_20ms_does_not_false_trip(self):
+        runner = self.create()
+        original_align = runner._align
+        def delayed_align():
+            self.clock.wait(.03)
+            return original_align()
+        runner._align = delayed_align
+        summary = runner.run()
+        self.assertEqual(summary['status'], 'completed', summary)
+        self.assertTrue(summary['move_j_sent'])
+        self.assertTrue(any(row['phase']=='alignment' for row in self.rows()))
+
+    def test_alignment_query_gap_over_20ms_does_not_false_trip(self):
+        original_tcp = self.robot.read_tcp_offset
+        original_ik = self.robot.inverse_kinematics
+        original_fk = self.robot.forward_kinematics
+        def delayed_tcp():
+            self.clock.wait(.01)
+            return original_tcp()
+        def delayed_ik(pose, qnear):
+            self.clock.wait(.01)
+            return original_ik(pose, qnear)
+        def delayed_fk(q, active_tcp):
+            self.clock.wait(.01)
+            return original_fk(q, active_tcp)
+        self.robot.read_tcp_offset = delayed_tcp
+        self.robot.inverse_kinematics = delayed_ik
+        self.robot.forward_kinematics = delayed_fk
+        summary = self.run_loop()
+        self.assertEqual(summary['status'], 'completed', summary)
+        self.assertTrue(summary['move_j_sent'])
+        self.assertGreater(self.robot.servo_count, 0)
+        self.assertTrue(any(row['phase']=='servo' for row in self.rows()))
+
+    def test_movej_gap_over_20ms_does_not_false_trip(self):
+        original_move = self.robot.move_j
+        def delayed_move(q, speed, accel):
+            self.clock.wait(.025)
+            return original_move(q, speed, accel)
+        self.robot.move_j = delayed_move
+        summary = self.run_loop()
+        self.assertEqual(summary['status'], 'completed', summary)
+        self.assertTrue(summary['move_j_sent'])
+        self.assertGreater(self.robot.servo_count, 0)
+        self.assertTrue(any(row['phase']=='servo' for row in self.rows()))
+
+    def _delay_servo_observe_periods(self, runner, period, count):
+        original = runner._observe
+        injected = {'count': 0}
+        def delayed_observe(phase):
+            if (phase == 'servo' and self.robot.servo_count >= 1 and injected['count'] < count
+                    and runner._last_read_clock is not None):
+                injected['count'] += 1
+                target = runner._last_read_clock + period
+                if self.clock() < target:
+                    self.clock.value = target
+            return original(phase)
+        runner._observe = delayed_observe
+        return injected
+
+    def test_servo_loop_single_25ms_gap_warns_and_continues(self):
+        runner = self.create()
+        injected = self._delay_servo_observe_periods(runner, .025, 1)
+        summary = runner.run()
+        self.assertEqual(summary['status'], 'completed', summary)
+        self.assertGreaterEqual(summary['interval_warn_count'], 1)
+        self.assertEqual(injected['count'], 1)
+
+    def test_servo_loop_two_consecutive_25ms_gaps_stop(self):
+        runner = self.create()
+        injected = self._delay_servo_observe_periods(runner, .025, 2)
+        summary = runner.run()
+        self.assertEqual(summary['status'], 'E_STOP', summary)
+        self.assertIn('consecutive observation intervals exceeded 20 ms', summary['reason'])
+        self.assertEqual(injected['count'], 2)
+
+    def test_servo_loop_single_32ms_gap_stops(self):
+        runner = self.create()
+        injected = self._delay_servo_observe_periods(runner, .032, 1)
+        summary = runner.run()
+        self.assertEqual(summary['status'], 'E_STOP', summary)
+        self.assertIn('observation interval exceeded 30 ms', summary['reason'])
+        self.assertEqual(injected['count'], 1)
+
+    def test_continuous_loop_single_25ms_gap_warns_and_continues(self):
+        original_wait = self.clock.wait
+        waits = {'count': 0}
+        def delayed_wait(delay):
+            waits['count'] += 1
+            if waits['count'] == 10:
+                original_wait(.025)
+            else:
+                original_wait(delay)
+        self.clock.wait = delayed_wait
+        summary = self.run_loop()
+        self.assertEqual(summary['status'], 'completed', summary)
+        self.assertGreaterEqual(summary['interval_warn_count'], 1)
 
     def test_zero_force_completes_sends_endpoint_and_saves_logs(self):
         summary = self.run_loop()
@@ -249,6 +350,70 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(self.robot.events[-3:], ['emergency_stop', 'disconnect', 'sensor.stop'])
         with self.assertRaisesRegex(RuntimeError, 'single-use'):
             self.runner.run()
+
+    def test_stationary_redundant_stop_reject_keeps_completed(self):
+        from control.real_force.ur_rtde_transport import URRTDETransport
+
+        class Receive:
+            def __init__(inner):
+                inner.connected = True
+            def isConnected(inner):
+                return inner.connected
+            def getTimestamp(inner):
+                return self.clock()
+            def getActualQ(inner):
+                return self.robot.q.copy()
+            def getActualQd(inner):
+                return np.zeros(6)
+            def getActualTCPPose(inner):
+                return self.robot.pose.copy()
+            def getActualTCPSpeed(inner):
+                return np.zeros(6)
+            def disconnect(inner):
+                inner.connected = False
+
+        class Control:
+            def __init__(inner):
+                inner.connected = True
+            def isConnected(inner):
+                return inner.connected
+            def getTCPOffset(inner):
+                return self.robot.active_tcp.tolist()
+            def getInverseKinematicsHasSolution(inner, pose, near):
+                return True
+            def getInverseKinematics(inner, pose, near):
+                self.robot.last_ik_pose = np.asarray(pose, dtype=float)
+                return list(near)
+            def getForwardKinematics(inner, q, tcp):
+                return self.robot.last_ik_pose.tolist()
+            def moveJ(inner, *args):
+                self.robot.q = np.asarray(args[0], dtype=float)
+                self.robot.pose = self.robot.last_ik_pose.copy()
+                return True
+            def servoL(inner, pose, *args):
+                self.robot.pose = np.asarray(pose, dtype=float)
+                self.robot.servo_count += 1
+                self.robot.sent.append(self.robot.pose.copy())
+                return True
+            def servoStop(inner):
+                return True
+            def stopL(inner):
+                return False
+            def stopJ(inner):
+                return True
+            def stopScript(inner):
+                return False
+            def disconnect(inner):
+                inner.connected = False
+
+        receive, control = Receive(), Control()
+        transport = URRTDETransport('mock', control_factory=lambda host: control,
+                                    receive_factory=lambda host: receive,
+                                    clock=self.clock, sleep=self.clock.wait)
+        summary = self.run_loop(transport=transport)
+        self.assertEqual(summary['status'], 'completed', summary)
+        self.assertTrue(summary['stop_confirmed'])
+        self.assertFalse(transport.stop_unconfirmed)
 
     def test_air_push_recedes_and_returns_without_rewriting_contact_mode(self):
         self.write_trajectory(duration=2.3, distance=.0001)
@@ -312,6 +477,66 @@ class LoopTests(unittest.TestCase):
         summary = self.run_loop(keyboard=keyboard)
         self.assertEqual(summary['status'], 'E_STOP', summary)
         self.assertNotIn('moveJ', self.robot.events)
+
+    def test_auto_start_requires_keyboard(self):
+        from control.real_force.run_real_force import RealForceRunner, main
+        with self.assertRaisesRegex(ValueError, '--auto-start requires --keyboard'):
+            RealForceRunner(transport=self.robot, sensor=self.sensor, trajectory=TrajectoryLoader(self.path),
+                            compensator=self.model, gravity_calib=self.calib, execution_config=self.execution,
+                            out=self.root/'run-auto', auto_start=True)
+        self.execution['synthetic_test_data'] = False
+        execution_path = self.root/'execution.json'
+        execution_path.write_text(json.dumps(self.execution))
+        with self.assertRaisesRegex(ValueError, '--auto-start requires --keyboard'):
+            main(['--robot-ip', 'mock', '--trajectory', str(self.path),
+                  '--gravity-calib', str(self.calib), '--execution-config', str(execution_path),
+                  '--out', str(self.root/'run-auto-cli'), '--auto-start'])
+
+    def test_auto_start_skips_s_and_space_still_stops(self):
+        keyboard = Keyboard(self.clock, self.robot)
+        keyboard.start_delay = 100.
+        stream = io.StringIO()
+        summary = self.run_loop(keyboard=keyboard, auto_start=True, status_stream=stream)
+        self.assertEqual(summary['status'], 'completed', summary)
+        self.assertIn('moveJ', self.robot.events)
+        self.assertIn('SERVO RUNNING', stream.getvalue())
+        self.assertTrue(stream.getvalue().endswith('\n'))
+
+        self.robot = Robot(self.clock)
+        self.sensor = Sensor(self.robot, self.clock, self.model)
+        keyboard = Keyboard(self.clock, self.robot)
+        keyboard.start_delay = 100.
+        keyboard.space_after = 5
+        summary = self.run_loop(keyboard=keyboard, auto_start=True, status_stream=io.StringIO(),
+                                out=self.root/'run-auto-space')
+        self.assertEqual(summary['status'], 'E_STOP', summary)
+        self.assertEqual(summary['reason'], 'operator_space')
+        self.assertEqual(self.robot.servo_count, 5)
+
+    def test_status_display_refreshes_off_the_servo_path(self):
+        stream = io.StringIO()
+        runner = self.create(status_stream=stream)
+        runner._row = {'phase': 'servo', 'virtual_time_s': 1.25,
+                       'force_base_N': np.array([.1, -.2, .3]),
+                       'raw_si': np.array([1., 2., 2., .01, .02, .03]),
+                       'normal_force_N': .12}
+        runner._publish_status()
+        runner._start_status_display()
+        deadline = time.monotonic()+1.
+        while 'SERVO' not in stream.getvalue() and time.monotonic() < deadline:
+            time.sleep(.02)
+        runner._stop_status_display()
+        text = stream.getvalue()
+        self.assertIn('SERVO t=1.250', text)
+        self.assertIn('Fn=+0.120', text)
+        self.assertIn('||F_raw||=3.000', text)
+        self.assertTrue(text.endswith('\n'))
+        source = Path(__file__).resolve().parents[1]/'control'/'real_force'/'run_real_force.py'
+        servo = source.read_text(encoding='utf-8').split('def _servo_loop', 1)[1].split('def run', 1)[0]
+        loop = servo.split('while self.clock()-began', 1)[1]
+        self.assertNotIn('print(', loop)
+        self.assertNotIn('status_stream', loop)
+        self.assertNotIn('flush=', loop)
 
     def test_residual_precheck_rejects_start(self):
         self.sensor.force = lambda: np.array([0, 0, .3])
@@ -435,11 +660,97 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(self.robot.servo_count, 5)
         self.assertTrue(self.sensor.stopped)
 
+    def _delay_servo_compute(self, runner, delay, count):
+        original = runner.core.step
+        injected = {'count': 0}
+        def delayed_step(*args, **kwargs):
+            if self.robot.servo_count >= 1 and injected['count'] < count:
+                injected['count'] += 1
+                self.clock.value += delay
+                runner._row['sample_time_s'] = self.clock()
+            return original(*args, **kwargs)
+        runner.core.step = delayed_step
+        return injected
+
+    def test_servo_compute_single_25ms_warns_and_continues(self):
+        runner = self.create()
+        injected = self._delay_servo_compute(runner, .025, 1)
+        summary = runner.run()
+        self.assertEqual(summary['status'], 'completed', summary)
+        self.assertGreaterEqual(summary['compute_warn_count'], 1)
+        self.assertEqual(injected['count'], 1)
+
+    def test_servo_compute_two_consecutive_25ms_stops_before_send(self):
+        runner = self.create()
+        injected = self._delay_servo_compute(runner, .025, 2)
+        summary = runner.run()
+        self.assertEqual(summary['status'], 'E_STOP', summary)
+        self.assertIn('consecutive servo computations exceeded 20 ms', summary['reason'])
+        self.assertEqual(injected['count'], 2)
+        self.assertEqual(self.robot.servo_count, 2)
+
+    def test_servo_compute_single_32ms_stops_before_send(self):
+        runner = self.create()
+        injected = self._delay_servo_compute(runner, .032, 1)
+        before = {'n': None}
+        original = self.robot.servo_l
+        def wrapped(pose, dt):
+            if injected['count'] and before['n'] is None:
+                before['n'] = self.robot.servo_count
+            return original(pose, dt)
+        self.robot.servo_l = wrapped
+        summary = runner.run()
+        self.assertEqual(summary['status'], 'E_STOP', summary)
+        self.assertIn('Servo computation exceeded 30 ms', summary['reason'])
+        self.assertEqual(injected['count'], 1)
+        self.assertEqual(self.robot.servo_count, 1)
+        self.assertIsNone(before['n'])
+
     def test_overrun_stops_before_next_command(self):
-        self.robot.servo_delay = .03
+        self.robot.servo_delay = .032
         summary = self.run_loop()
         self.assertEqual(summary['status'], 'E_STOP', summary)
         self.assertLessEqual(self.robot.servo_count, 1)
+
+    def _delay_wait_tick_after_servo(self, runner, delay, count):
+        original = runner._wait_tick
+        injected = {'count': 0}
+        def delayed(deadline):
+            if self.robot.servo_count >= 1 and injected['count'] < count:
+                injected['count'] += 1
+                if self.clock() < deadline:
+                    self.clock.value = deadline
+                self.clock.value += delay
+            return original(deadline)
+        runner._wait_tick = delayed
+        return injected
+
+    def test_repeated_small_deadline_overruns_rebase_and_complete(self):
+        self.write_trajectory(duration=.16, distance=.0004)
+        self.robot.servo_delay = .010
+        summary = self.run_loop()
+        self.assertEqual(summary['status'], 'completed', summary)
+        self.assertGreater(summary['overruns'], 3)
+        self.assertEqual(summary['deadline_warn_count'], 0)
+        self.assertEqual(summary['interval_warn_count'], 0)
+
+    def test_single_deadline_over_30ms_stops(self):
+        runner = self.create()
+        injected = self._delay_wait_tick_after_servo(runner, .032, 1)
+        summary = runner.run()
+        self.assertEqual(summary['status'], 'E_STOP', summary)
+        self.assertIn('Control deadline exceeded 30 ms', summary['reason'])
+        self.assertEqual(injected['count'], 1)
+
+    def test_two_consecutive_deadline_over_20ms_overruns_stop(self):
+        runner = self.create()
+        # 21 ms keeps the next observation interval under 30 ms so the deadline guard is isolated.
+        injected = self._delay_wait_tick_after_servo(runner, .021, 2)
+        summary = runner.run()
+        self.assertEqual(summary['status'], 'E_STOP', summary)
+        self.assertIn('consecutive control deadlines exceeded 20 ms', summary['reason'])
+        self.assertEqual(injected['count'], 2)
+        self.assertGreaterEqual(summary['deadline_warn_count'], 2)
 
     def test_stop_failure_never_reports_completed_and_all_cleanups_attempted(self):
         self.robot.stop_error = self.robot.disconnect_error = True
@@ -542,6 +853,29 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(summary['status'], 'completed', summary)
         self.assertEqual(summary['mode'], 'contact')
         self.assertAlmostEqual(self.runner.core.config.target_force_N, .8)
+        self.assertAlmostEqual(self.runner.core.config.max_displacement_m, .003)
+        self.assertAlmostEqual(self.runner.core.config.max_normal_speed_m_s, .002)
+
+    def test_execution_config_can_raise_contact_travel_limit(self):
+        self.config = replace(self.config, target_force_N=.5)
+        self.execution['mode'] = 'contact'
+        self.execution['max_displacement_m'] = .007
+        self.execution['normal_reference'] = {'source_evidence': 'synthetic perception reference',
+            'frame': 'planning_world', 'times_s': [0., .08], 'vectors': [[0, 0, 1], [0, 0, 1]]}
+        runner = self.create()
+        self.assertAlmostEqual(runner.core.config.max_displacement_m, .007)
+        self.assertAlmostEqual(runner.core.config.max_normal_speed_m_s, .002)
+        summary = runner.run()
+        self.assertEqual(summary['status'], 'completed', summary)
+        self.assertAlmostEqual(summary['admittance_config']['max_displacement_m'], .007)
+        self.assertAlmostEqual(summary['guard_limits']['emergency_force_N'], 3.5)
+        self.assertAlmostEqual(summary['guard_limits']['max_force_age_s'], .03)
+
+    def test_invalid_max_displacement_is_rejected_before_connect(self):
+        self.execution['max_displacement_m'] = 0.
+        with self.assertRaisesRegex(ValueError, 'max_displacement_m must be positive and finite'):
+            self.create()
+        self.assertNotIn('connect', self.robot.events)
 
     def test_missing_contact_normals_refused_offline(self):
         self.config = replace(self.config, target_force_N=.8)
@@ -556,6 +890,66 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(summary['status'], 'rejected', summary)
         self.assertIsNone(summary['peak_raw_force_N'])
         self.assertNotIn('connect', self.robot.events)
+
+    def _rewrite_measured_pose(self, mutate):
+        original = self.robot.read_state
+        def wrapped():
+            state = original()
+            pose = mutate(state.tcp_pose.copy())
+            rotation = rotvec_to_matrix(pose[3:])
+            transform = np.eye(4)
+            transform[:3, :3], transform[:3, 3] = rotation, pose[:3]
+            return RTDEState(time_s=state.time_s, joint_position_rad=state.joint_position_rad,
+                             joint_velocity_rad_s=state.joint_velocity_rad_s, tcp_pose_m=transform,
+                             tcp_pose=pose, R_base_tcp=rotation)
+        self.robot.read_state = wrapped
+
+    def test_endpoint_settles_despite_stationary_pose_jitter(self):
+        ticks = {'n': 0}
+        def jitter(pose):
+            ticks['n'] += 1
+            sign = 1. if ticks['n'] % 2 else -1.
+            pose[0] += sign*.000025
+            pose[3] += sign*.0001
+            return pose
+        self._rewrite_measured_pose(jitter)
+        summary = self.run_loop()
+        self.assertEqual(summary['status'], 'completed', summary)
+        self.assertGreater(self.robot.servo_count, 0)
+
+    def test_endpoint_slow_linear_drift_does_not_settle(self):
+        origin = {'t': None, 'p': None}
+        def drift(pose):
+            if self.robot.servo_count < 1:
+                return pose
+            if origin['t'] is None:
+                origin['t'] = self.clock()
+                origin['p'] = pose.copy()
+            pose[:] = origin['p']
+            pose[0] += .0016*(self.clock()-origin['t'])
+            return pose
+        self._rewrite_measured_pose(drift)
+        summary = self.run_loop()
+        self.assertEqual(summary['status'], 'E_STOP', summary)
+        self.assertIn('stalled', summary['reason'])
+        self.assertGreater(self.robot.servo_count, 0)
+
+    def test_endpoint_slow_angular_drift_does_not_settle(self):
+        origin = {'t': None, 'p': None}
+        def drift(pose):
+            if self.robot.servo_count < 1:
+                return pose
+            if origin['t'] is None:
+                origin['t'] = self.clock()
+                origin['p'] = pose.copy()
+            pose[:] = origin['p']
+            pose[3] += .016*(self.clock()-origin['t'])
+            return pose
+        self._rewrite_measured_pose(drift)
+        summary = self.run_loop()
+        self.assertEqual(summary['status'], 'E_STOP', summary)
+        self.assertIn('stalled', summary['reason'])
+        self.assertGreater(self.robot.servo_count, 0)
 
     def test_endpoint_requires_actual_feedback_not_only_accepted_command(self):
         original = self.robot.servo_l
@@ -636,6 +1030,44 @@ class LoopTests(unittest.TestCase):
         self.assertTrue(self.sensor.stopped)
         self.assertTrue(self.robot.latched)
 
+    def test_cli_defaults_to_stream_and_query_mode_is_forwarded(self):
+        from control.real_force.run_real_force import main
+        self.execution['synthetic_test_data'] = False
+        execution_path = self.root/'execution.json'
+        execution_path.write_text(json.dumps(self.execution))
+        with patch('control.real_force.run_real_force.URRTDETransport', return_value=self.robot), \
+             patch('control.real_force.run_real_force.KunweiForceSensor', return_value=self.sensor) as sensor_factory, \
+             patch('control.real_force.run_real_force.RealForceRunner') as runner_cls, \
+             patch('builtins.print'):
+            runner_cls.return_value.run.return_value = {'status': 'completed'}
+            code = main(['--robot-ip','mock','--trajectory',str(self.path),
+                         '--gravity-calib',str(self.calib),'--execution-config',str(execution_path),
+                         '--out',str(self.root/'run-stream')])
+            self.assertEqual(code, 0)
+            sensor_factory.assert_called_with('192.168.50.25', 5152, mode='stream')
+            self.assertEqual(runner_cls.call_args.kwargs['compensator'].deadband_N, 0.)
+            self.assertIsNone(runner_cls.call_args.kwargs['deadband_override_N'])
+            code = main(['--robot-ip','mock','--trajectory',str(self.path),
+                         '--gravity-calib',str(self.calib),'--execution-config',str(execution_path),
+                         '--out',str(self.root/'run-query'), '--sensor-mode','query',
+                         '--deadband-n','0.10'])
+        self.assertEqual(code, 0)
+        sensor_factory.assert_called_with('192.168.50.25', 5152, mode='query')
+        self.assertEqual(runner_cls.call_args.kwargs['compensator'].deadband_N, .10)
+        self.assertEqual(runner_cls.call_args.kwargs['deadband_override_N'], .10)
+        self.assertEqual(self.digest(self.calib), self.execution['gravity_calib_sha256'])
+        self.assertEqual(json.loads(self.calib.read_text())['deadband_N'], 0.)
+
+    def test_runtime_deadband_does_not_hide_unfiltered_emergency_force(self):
+        self.model = GravityCompensator(deadband_N=.10)
+        self.sensor.force = lambda: np.array([0, 0, 4. if self.robot.servo_count >= 3 else 0.])
+        summary = self.run_loop(compensator=self.model, deadband_override_N=.10)
+        self.assertEqual(summary['status'], 'E_STOP', summary)
+        self.assertIn('emergency_force_N', summary['reason'])
+        self.assertEqual(self.robot.servo_count, 3)
+        self.assertEqual(json.loads(self.calib.read_text())['deadband_N'], 0.)
+        self.assertEqual(self.digest(self.calib), self.execution['gravity_calib_sha256'])
+
     def test_axis_angle_is_continuous_across_pi(self):
         self.write_trajectory(duration=.3, distance=0.)
         record = json.loads(self.path.read_text())
@@ -687,6 +1119,7 @@ runpy.run_module('control.real_force.run_real_force',run_name='__main__')
         result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
         self.assertIn('--execution-config', result.stdout)
+        self.assertIn('--auto-start', result.stdout)
 
 
 if __name__ == '__main__':
